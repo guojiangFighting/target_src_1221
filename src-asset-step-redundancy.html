@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>同一步骤的选型与多源冗余对比</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f6f5f2;
+    --paper: #fff;
+    --ink: #1c1b19;
+    --muted: #5e5a54;
+    --line: #e4e0d8;
+    --link: #0b57d0;
+    --tag: #eef2f8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.6 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  main { max-width: 1080px; margin: 0 auto; padding: 32px 20px 72px; }
+  h1 { font-size: 28px; line-height: 1.25; margin: 0 0 8px; }
+  h2 { font-size: 20px; margin: 28px 0 8px; }
+  h3 { font-size: 16px; margin: 14px 0 6px; }
+  p, li { margin: 0 0 8px; }
+  .lead, .note { color: var(--muted); }
+  nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0 0 24px;
+  }
+  nav a {
+    color: var(--ink);
+    text-decoration: none;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 6px 12px;
+    font-size: 14px;
+  }
+  section.step, .wrap, .verdict {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 8px 18px 14px;
+    margin: 12px 0;
+  }
+  .verdict { border-left: 4px solid var(--ink); border-radius: 8px; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    background: var(--paper);
+    margin: 8px 0 4px;
+  }
+  th, td {
+    text-align: left;
+    padding: 8px 10px;
+    border-top: 1px solid var(--line);
+    vertical-align: top;
+  }
+  th { color: var(--muted); font-size: 13px; font-weight: 600; }
+  .tag {
+    display: inline-block;
+    background: var(--tag);
+    border-radius: 999px;
+    padding: 2px 8px;
+    font-size: 12px;
+    margin: 0 4px 4px 0;
+    white-space: nowrap;
+  }
+  code {
+    font-family: Consolas, "Sarasa Mono SC", monospace;
+    font-size: 0.9em;
+    background: #f0eee8;
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+  a { color: var(--link); }
+  ul.compact { margin: 0; padding-left: 1.2em; }
+  ul.compact li { margin: 0 0 4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>同一步骤：大家怎么选，以及如何做多源冗余</h1>
+  <p class="lead">对照 <a href="src-asset-methodology.html">方法论</a> 里需要自动化的步骤，用 <a href="src-asset-6-categories.html">6 类共 100 个公开仓库</a> 做横向比较。上游检索覆盖了上千篇信息收集文章；落到可复用工具清单上是这 100 个仓库。本文回答两件事：同一步骤里项目如何选型；冗余是「工具内多 API 并查」还是「流水线外多工具并跑再合并」。</p>
+  <p class="note">相关材料：<a href="src-asset-workflow.html">先读范围再扩</a> · <a href="src-asset-intersect.html">先拉全集再交集</a> · <a href="src-asset-6-categories.html">6 类开源项目</a></p>
+
+  <nav>
+    <a href="#patterns">三种冗余模式</a>
+    <a href="#s1">主体/备案</a>
+    <a href="#s2">被动子域</a>
+    <a href="#s3">主动 DNS</a>
+    <a href="#s4">证书/测绘</a>
+    <a href="#s5">URL/JS</a>
+    <a href="#s6">IP/CDN/端口</a>
+    <a href="#s7">探活/指纹</a>
+    <a href="#s8">编排落盘</a>
+    <a href="#matrix">步骤×策略矩阵</a>
+    <a href="#auto">自动化选型建议</a>
+  </nav>
+
+  <div class="verdict" id="patterns">
+    <h2 style="margin-top:8px">先看结论：同一步骤里其实只有三种做法</h2>
+    <table>
+      <thead>
+        <tr><th>模式</th><th>含义</th><th>典型代表</th><th>冗余怎么做</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><span class="tag">A 单源专精</span></td>
+          <td>一个输入源、一个职责，靠被别的工具串起来</td>
+          <td>ctfr、waybackurls、massdns、cdncheck、chaos-client、ZoomEye-python</td>
+          <td>冗余在流水线外：多工具输出 <code>cat | sort -u</code></td>
+        </tr>
+        <tr>
+          <td><span class="tag">B 工具内多源</span></td>
+          <td>同一工具并发打多个 API / 数据集，内部去重</td>
+          <td>subfinder、amass、theHarvester、assetfinder、gau、waymore、urlfinder、uncover、AsamF、InfoSearchAll</td>
+          <td>冗余在工具内：源越多覆盖越高，缺 key 的源自动跳过</td>
+        </tr>
+        <tr>
+          <td><span class="tag">C 编排平台</span></td>
+          <td>把 A/B 类工具串成流水线，阶段间传文件</td>
+          <td>reconftw、rengine、ARL、Autoscanner、OneLong、ShuiZe、ScopeSentry、Sudomy</td>
+          <td>冗余跨阶段：被动∪爆破∪爬虫∪测绘，再统一入库</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>自动化时：<strong>同一步骤优先选一个 B 类做主干</strong>；覆盖仍不够时再并一个互补的 B 或若干 A；整条方法论用 C 或自写脚本把步骤串起来。不要在同一步骤并行五个同类 B（子域工具叠五个），收益递减且配额浪费大。</p>
+  </div>
+
+  <!-- ========== Step 1 ========== -->
+  <section class="step" id="s1">
+    <h2>步骤 1–2：主体名单与根域名（备案 / APP / WHOIS）</h2>
+    <p class="note">100 仓里这一步最稀缺：多数开源默认「种子已经是域名」。真正碰公司主体、ICP、APP 的集中在综合平台与少数专项。</p>
+    <table>
+      <thead><tr><th>选型取向</th><th>项目</th><th>怎么做</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>多源企业信息 + 测绘</td>
+          <td>wgpsec/DBJ、Kento-Sec/AsamF</td>
+          <td>组织架构 / 爱企查 + Whois / ICP + FOFA 等；AsamF 把企业查询和测绘写在同一入口</td>
+        </tr>
+        <tr>
+          <td>移动端抽域名</td>
+          <td>kelvinBen/AppInfoScanner</td>
+          <td>从 Android / iOS / H5 包抽域名、标题、CDN；与备案线互补，不是替代</td>
+        </tr>
+        <tr>
+          <td>平台内「公司→资产」</td>
+          <td>TideSec/Mars、Aabyss-Team/ARL、hanc00l/nemo_go、kracer127/SiteScan</td>
+          <td>备案、旁站、Whois、CDN 作为平台模块；冗余靠平台内部多模块，不是单点 CLI</td>
+        </tr>
+        <tr>
+          <td>几乎不做</td>
+          <td>subfinder、assetfinder、gau、httpx 等 PD 单点工具</td>
+          <td>假定输入已是域名；自动化时必须另接 ENScan / 备案导出 / 人工主体表</td>
+        </tr>
+      </tbody>
+    </table>
+    <h3>冗余判断</h3>
+    <ul class="compact">
+      <li><strong>行业共识：</strong>主体与 ICP 用「企业库 + 备案导出」一条主路径即可，很少见到五个备案源并查。</li>
+      <li><strong>真正要冗余的是根域入口：</strong>备案域名 ∪ APP/小程序抽域 ∪ WHOIS 反查 ∪ 公告点名域名。</li>
+      <li><strong>自动化缺口：</strong>开源对「股权穿透」几乎都靠外部商业 API；自建流水线应把 <code>entities.txt</code> 生成做成独立前置作业，不要塞进 subfinder。</li>
+    </ul>
+  </section>
+
+  <!-- ========== Step 2 passive ========== -->
+  <section class="step" id="s2">
+    <h2>步骤 3：被动子域发现（同类最多、冗余最卷）</h2>
+    <p>被动子域类 18 个 + 综合平台里几乎都会再跑一遍。横向看，选型只有三条路：</p>
+    <table>
+      <thead><tr><th>策略</th><th>代表</th><th>多源怎么组织</th><th>备注</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>插件化多 API（主流）</td>
+          <td>subfinder、amass、theHarvester、bbot、OneForAll、Findomain、Subdominator、anubis、ESD</td>
+          <td>每个源一个模块；配置 key 后并发；结果集并集去重</td>
+          <td>subfinder / amass 是「只做发现 / 发现+主动」两种极端；OneForAll 还把爆破绑进同仓</td>
+        </tr>
+        <tr>
+          <td>固定短名单多源</td>
+          <td>assetfinder、Sublist3r、knockpy</td>
+          <td>硬编码若干源（证书站、ThreatCrowd、VirusTotal、搜索引擎等），缺 key 就少几路</td>
+          <td>实现简单，源列表老化后覆盖掉得快</td>
+        </tr>
+        <tr>
+          <td>单源专精</td>
+          <td>ctfr（仅 crt.sh）、censys-subdomain-finder（仅 Censys）、chaos-client（仅 Chaos）</td>
+          <td>不做内冗；指望流水线再并别的源</td>
+          <td>适合作为「必跑补丁」：证书透明度单独兜底</td>
+        </tr>
+      </tbody>
+    </table>
+    <h3>大家实际冗余的数据面（按来源类型，不是按工具名）</h3>
+    <p>把各仓「收集方式」字段归并后，被动子域反复出现的源类型是：</p>
+    <ul class="compact">
+      <li><span class="tag">证书透明度</span> crt.sh / CertSpotter / Censys / Facebook CT / Entrust — 出现频率最高，几乎所有多源工具都带</li>
+      <li><span class="tag">DNS 数据集</span> SecurityTrails、Chaos、BufferOver、RapidDNS、Anubis 数据集</li>
+      <li><span class="tag">威胁情报 / VT</span> VirusTotal、ThreatCrowd、ThreatMiner、微步一类</li>
+      <li><span class="tag">测绘</span> FOFA、Shodan、Hunter、Quake、ZoomEye — 有的在子域工具内，有的拆到 uncover</li>
+      <li><span class="tag">搜索引擎</span> Google/Bing 等 site 语法 — Sublist3r、theHarvester、LangSrcCurise、OneForAll</li>
+      <li><span class="tag">档案 / URL 库</span> Wayback、urlscan — 子域工具与 URL 工具交叉</li>
+      <li><span class="tag">代码托管</span> GitHub 搜索 — bbot 示例、github-subdomains、SubDomainizer</li>
+    </ul>
+    <h3>冗余判断（自动化该怎么并）</h3>
+    <ul class="compact">
+      <li><strong>工具内冗余已是默认：</strong>选 subfinder（或 amass 被动）即可覆盖「多 API 并查」；再并 OneForAll 被动，重叠极大。</li>
+      <li><strong>值得外冗的互补轴：</strong>① 证书单源兜底（ctfr/crt.sh）；② Chaos 数据集；③ 国内测绘（放到 uncover，不塞进子域工具）；④ GitHub 代码搜索。</li>
+      <li><strong>综合平台的做法：</strong>Sudomy、LangSrcCurise、reconftw、rengine 都是「被动多源 ∪ 爆破 ∪ 后续探测」——冗余跨步骤，不只是多 API。</li>
+      <li><strong>反模式：</strong>同时跑 subfinder + amass 全量 + OneForAll + Sublist3r + assetfinder。四者被动源高度重叠，应改为 1 个主干 B + 2～3 个互补 A。</li>
+    </ul>
+  </section>
+
+  <!-- ========== Step active DNS ========== -->
+  <section class="step" id="s3">
+    <h2>步骤 3 后半：主动 DNS（爆破 / 置换 / 解析）</h2>
+    <p>主动 DNS 类 14 个。这里<strong>几乎不做「多数据源冗余」</strong>，而是做<strong>职责拆分 + 引擎选型</strong>。</p>
+    <table>
+      <thead><tr><th>职责切片</th><th>项目</th><th>选型逻辑</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>纯解析引擎</td>
+          <td>massdns、dnsx</td>
+          <td>不管词表从哪来；被 shuffledns / puredns / OneForAll 调用</td>
+        </tr>
+        <tr>
+          <td>字典爆破一体</td>
+          <td>subDomainsBrute、ksubdomain（knownsec / boy-hack）、subbrute、LayerDomainFinder</td>
+          <td>自带或外挂字典；比拼速度（无状态 / pcap）与递归多级</td>
+        </tr>
+        <tr>
+          <td>爆破 + 泛解析治理</td>
+          <td>puredns、shuffledns</td>
+          <td>包装 massdns；过滤泛解析与投毒——这是「结果可信」冗余，不是源冗余</td>
+        </tr>
+        <tr>
+          <td>只生成置换词</td>
+          <td>altdns、dnsgen、alterx</td>
+          <td>输入已知子域 → 输出新词表 → 交给解析引擎；与被动源正交</td>
+        </tr>
+        <tr>
+          <td>网段 / 非连续侦察</td>
+          <td>fierce</td>
+          <td>另一条轴：从 IP 侧反推，不是字典爆破的替代品</td>
+        </tr>
+      </tbody>
+    </table>
+    <h3>冗余判断</h3>
+    <ul class="compact">
+      <li>行业流水线（reconftw、Autoscanner、OneForAll）的共识是：<strong>被动并集 → 置换扩词 → 高速爆破 → 泛解析过滤</strong>，四段各选一个工具，而不是四个爆破器并行。</li>
+      <li>ksubdomain 与 subDomainsBrute 二选一即可；再叠 shuffledns/puredns 只为「解析质量」，不是为多挖名字。</li>
+      <li>与被动的关系：主动是<strong>补洞</strong>，不是把被动源再跑一遍。</li>
+    </ul>
+  </section>
+
+  <!-- ========== cert / mapping ========== -->
+  <section class="step" id="s4">
+    <h2>步骤 4–5：证书组织名回捞与测绘</h2>
+    <table>
+      <thead><tr><th>策略</th><th>项目</th><th>多源方式</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>一条命令打多家测绘</td>
+          <td>projectdiscovery/uncover</td>
+          <td>FOFA、Hunter、Quake、Shodan、Censys、ZoomEye… 查询语法统一出口，典型 B 类</td>
+        </tr>
+        <tr>
+          <td>测绘聚合客户端 / 插件</td>
+          <td>AsamF、InfoSearchAll、superSearchPlus、koko-moni、Glass、dddd</td>
+          <td>多平台查询后合并导出；koko-moni 强调定时拉（时间维冗余）</td>
+        </tr>
+        <tr>
+          <td>单平台客户端</td>
+          <td>ZoomEye-python</td>
+          <td>A 类；要冗余就外并 uncover 或其它平台</td>
+        </tr>
+        <tr>
+          <td>证书名称专项</td>
+          <td>tlsx、ctfr、censys-subdomain-finder、metabigor</td>
+          <td>从 TLS / CT / ASN 侧补名字；与 domain 查询正交</td>
+        </tr>
+        <tr>
+          <td>写进子域工具</td>
+          <td>theHarvester、OneForAll、amass、LangSrcCurise</td>
+          <td>测绘/证书作为被动源之一，和「专用 uncover」功能重叠</td>
+        </tr>
+      </tbody>
+    </table>
+    <h3>冗余判断</h3>
+    <ul class="compact">
+      <li><strong>自动化主干：</strong><code>uncover</code>（或 AsamF/InfoSearchAll）做测绘并集；查询式同时带 <code>domain</code> 与 <code>cert="组织名"</code>。</li>
+      <li><strong>外冗价值：</strong>tlsx 对已探活主机再抓证书 SAN；与被动 CT 查询互补（一个查库，一个打目标 TLS）。</li>
+      <li><strong>避免：</strong>subfinder 已开 FOFA 源时，又用 uncover 同语法再打一遍同一 key——改为分工：子域工具专注 DNS 类源，uncover 专注测绘语法与组织名。</li>
+    </ul>
+  </section>
+
+  <!-- ========== URL JS ========== -->
+  <section class="step" id="s5">
+    <h2>步骤：URL / JS / 页面内发现（与子域并行）</h2>
+    <p>URL 与 JS 类 16 个。选型按<strong>数据从哪来</strong>分成三派，冗余应跨派合并，而不是同派叠满。</p>
+    <table>
+      <thead><tr><th>派别</th><th>代表</th><th>多源？</th><th>产出</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>历史 URL 被动库</td>
+          <td>gau、waymore、urlfinder、waybackurls</td>
+          <td>gau/waymore/urlfinder = 多库（Wayback、Common Crawl、OTX、URLScan、VT）；waybackurls = 单库</td>
+          <td>历史路径、参数、偶发子域</td>
+        </tr>
+        <tr>
+          <td>在线爬虫</td>
+          <td>katana、Photon、hakrawler、gospider</td>
+          <td>一般单目标爬取；冗余靠爬虫算法差异，不是多 API</td>
+          <td>当前站链接、JS、接口</td>
+        </tr>
+        <tr>
+          <td>JS / 头字段解析</td>
+          <td>LinkFinder、JSFinder、URLFinder、jsluice、SubDomainizer、csprecon、github-subdomains、FindSomething</td>
+          <td>单输入（JS/CSP/GitHub/浏览器）；彼此输入面不同故天然互补</td>
+          <td>隐藏路径、子域、敏感字段</td>
+        </tr>
+      </tbody>
+    </table>
+    <h3>冗余判断</h3>
+    <ul class="compact">
+      <li>历史库：选 <strong>gau 或 waymore 或 urlfinder 一个</strong>即可（三者源高度重叠）；waybackurls 仅作无 key 兜底。</li>
+      <li>爬虫：katana 与 gospider/hakrawler 选一个主干；Photon 偏线索收集，可按需。</li>
+      <li>解析层：LinkFinder/jsluice/JSFinder 同类叠两个收益低；更值得加的是 <strong>csprecon + github-subdomains</strong>（输入面不同）。</li>
+      <li>综合平台（bayonet、Autoscanner、reconftw）的共识：历史 URL ∪ 爬虫 ∪ JS 提取，三派各一路。</li>
+    </ul>
+  </section>
+
+  <!-- ========== IP CDN port ========== -->
+  <section class="step" id="s6">
+    <h2>步骤 6：IP、CDN、网段、端口</h2>
+    <table>
+      <thead><tr><th>职责</th><th>项目</th><th>是否多源冗余</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>端口发现</td>
+          <td>masscan、RustScan、naabu、gogo</td>
+          <td>否；比的是速度与能否交给 Nmap/后续识别。流水线通常只留一个端口引擎</td>
+        </tr>
+        <tr>
+          <td>HTTP 探活</td>
+          <td>httpx、httprobe</td>
+          <td>否；httpx 信息量更大，httprobe 更瘦。平台里常二选一</td>
+        </tr>
+        <tr>
+          <td>ASN / 网段</td>
+          <td>asnmap、metabigor</td>
+          <td>metabigor 强调少 key；asnmap 走组织/ASN/IP/域名。可互为备份，不必双开</td>
+        </tr>
+        <tr>
+          <td>CDN / 云属性</td>
+          <td>cdncheck</td>
+          <td>规则/数据集判断；单点职责，几乎所有平台都做成「过滤步骤」而非多实现并跑</td>
+        </tr>
+        <tr>
+          <td>IP→主机名</td>
+          <td>HostHunter</td>
+          <td>OSINT 反查；与正向 DNS 解析互补</td>
+        </tr>
+        <tr>
+          <td>云资产清单</td>
+          <td>cloudlist</td>
+          <td>多云厂商 API（工具内多源），但前提是你有对方云账号——SRC 外部视角很少用到</td>
+        </tr>
+      </tbody>
+    </table>
+    <h3>冗余判断</h3>
+    <ul class="compact">
+      <li>这一步的「冗余」主要是<strong>正向解析 ∪ 历史解析 ∪ 测绘 IP ∪ ASN 扩展</strong>，不是四个端口扫描器一起跑。</li>
+      <li>平台共识（ShuiZe、Mars、SiteScan、Autoscanner）：先 CDN 分流，再对真实 IP 做端口；CDN 地址不进 C 段。</li>
+      <li>自动化建议：dnsx 解析 → cdncheck →（非 CDN）naabu/masscan → httpx；ASN 扩展单独开关并二次对照范围。</li>
+    </ul>
+  </section>
+
+  <!-- ========== fingerprint ========== -->
+  <section class="step" id="s7">
+    <h2>步骤 7：探活之后的指纹、截图、归类</h2>
+    <table>
+      <thead><tr><th>策略</th><th>项目</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>截图看资产面</td>
+          <td>aquatone、EyeWitness、gowitness</td>
+          <td>三者同质；平台（Sudomy、Autoscanner）通常只嵌一个</td>
+        </tr>
+        <tr>
+          <td>指纹规则库</td>
+          <td>EHole、dismap、Glass</td>
+          <td>规则集不同会有互补，但自动化先定一个主指纹库，第二库只对「未识别」补扫</td>
+        </tr>
+        <tr>
+          <td>favicon 归并</td>
+          <td>FavFreak</td>
+          <td>与标题/证书指纹正交，值得作为额外归类维</td>
+        </tr>
+        <tr>
+          <td>测绘当指纹源</td>
+          <td>Glass、uncover 结果、httpx 技术字段</td>
+          <td>用测绘标题/组件字段做弱指纹，减少主动探针</td>
+        </tr>
+      </tbody>
+    </table>
+    <h3>冗余判断</h3>
+    <ul class="compact">
+      <li>截图：A 类同质，<strong>不冗余</strong>，选一个。</li>
+      <li>指纹：允许「主库 + 未识别补库」；不要三个指纹器全量打同一批 URL。</li>
+      <li>FavFreak / ICON 哈希（DBJ 也做）是廉价外冗，建议保留。</li>
+    </ul>
+  </section>
+
+  <!-- ========== orchestration ========== -->
+  <section class="step" id="s8">
+    <h2>步骤 8：编排、去重、可重跑（综合平台怎么叠冗余）</h2>
+    <p>综合平台 26 个，本质是把上面各步的选型固化成默认流水线。比较它们的「冗余哲学」：</p>
+    <table>
+      <thead><tr><th>类型</th><th>代表</th><th>冗余怎么做</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>脚本串联外部 CLI</td>
+          <td>reconftw、Autoscanner、OneLong</td>
+          <td>显式调用 OneForAll / masscan / nmap / crawlergo 等；冗余=阶段并集，配置可关模块</td>
+        </tr>
+        <tr>
+          <td>可配置侦察平台</td>
+          <td>rengine、ScopeSentry、ARL、nemo_go、TscanPlus</td>
+          <td>UI/配置里勾选数据源与引擎；结果入库去重；偏长期资产库</td>
+        </tr>
+        <tr>
+          <td>国内 SRC 一条龙</td>
+          <td>ShuiZe、LangSrcCurise、DBJ、bayonet、Mars、Komo、SiteScan</td>
+          <td>常把备案/组织、被动多源、爆破、FOFA、指纹写进同一产品；LangSrcCurise 把搜索引擎+CT+情报源列得很全</td>
+        </tr>
+        <tr>
+          <td>流量 / 浏览器旁路</td>
+          <td>domain_hunter、domain_hunter_pro、FindSomething</td>
+          <td>不靠 API 列表，而靠浏览与代理流量持续收域名——时间维与行为维冗余</td>
+        </tr>
+        <tr>
+          <td>轻量合集</td>
+          <td>Raccoon、FinalRecon、scilla</td>
+          <td>单进程多模块，源数量通常少于专用 B 类工具</td>
+        </tr>
+      </tbody>
+    </table>
+    <h3>冗余判断</h3>
+    <ul class="compact">
+      <li>平台与「自建 PD 流水线」二选一做骨架，避免 rengine 跑完再手跑一套 reconftw。</li>
+      <li>去重落点应在<strong>阶段出口文件</strong>（根域/子域/URL/IP），不是每个工具各自裁 scope。</li>
+      <li>domain_hunter / FindSomething 适合作为长期挂机冗余，不适合替代第一轮批量被动。</li>
+    </ul>
+  </section>
+
+  <!-- ========== matrix ========== -->
+  <h2 id="matrix">步骤 × 策略矩阵（自动化视角）</h2>
+  <div class="wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>方法论步骤</th>
+          <th>同行主流选择</th>
+          <th>工具内多源？</th>
+          <th>建议外冗（值得并的）</th>
+          <th>不建议叠的</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>主体 / 备案 / APP</td>
+          <td>DBJ、AsamF、AppInfoScanner、平台 ICP 模块</td>
+          <td>弱（多为单企业库）</td>
+          <td>备案 ∪ APP 抽域 ∪ 公告域名</td>
+          <td>多个企业查询爬虫并行</td>
+        </tr>
+        <tr>
+          <td>被动子域</td>
+          <td>subfinder / amass / OneForAll</td>
+          <td>强</td>
+          <td>CT 单源 + Chaos + GitHub</td>
+          <td>5 个同质被动框架</td>
+        </tr>
+        <tr>
+          <td>主动 DNS</td>
+          <td>puredns/shuffledns + alterx</td>
+          <td>否（职责链）</td>
+          <td>置换词表来源可多份字典</td>
+          <td>多个爆破引擎同字典</td>
+        </tr>
+        <tr>
+          <td>证书 / 测绘回捞</td>
+          <td>uncover、AsamF、tlsx</td>
+          <td>强（uncover）</td>
+          <td>domain 查询 ∪ cert 组织名 ∪ tlsx</td>
+          <td>与子域工具重复打同一测绘 key</td>
+        </tr>
+        <tr>
+          <td>URL / JS</td>
+          <td>gau/waymore、katana、jsluice</td>
+          <td>历史库强 / 爬虫弱</td>
+          <td>历史库 ∪ 爬虫 ∪ CSP/GitHub</td>
+          <td>gau+waymore+urlfinder 全开</td>
+        </tr>
+        <tr>
+          <td>IP / CDN / 端口</td>
+          <td>dnsx、cdncheck、naabu、asnmap</td>
+          <td>cloudlist 多云；其余否</td>
+          <td>解析 ∪ 历史解析 ∪ 测绘 IP</td>
+          <td>masscan+naabu+RustScan 全开</td>
+        </tr>
+        <tr>
+          <td>探活 / 指纹</td>
+          <td>httpx、EHole、gowitness</td>
+          <td>否</td>
+          <td>主指纹 + 未识别补扫 + favicon</td>
+          <td>三套截图工具</td>
+        </tr>
+        <tr>
+          <td>编排落盘</td>
+          <td>reconftw / rengine / 自建脚本</td>
+          <td>跨步骤并集</td>
+          <td>批量被动 + 流量旁路长期挂机</td>
+          <td>两个全量平台同目标双跑</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2 id="auto">落到自动化：每步「选一个主干 + 有限外冗」</h2>
+  <div class="verdict">
+    <ol>
+      <li><strong>主体根域：</strong>企业库/ENScan/备案导出（主）+ AppInfoScanner（外冗）→ <code>roots.txt</code></li>
+      <li><strong>被动子域：</strong>subfinder 全源（主）+ crt.sh/chaos（外冗）→ 合并；不并行第二套 OneForAll 全量被动</li>
+      <li><strong>测绘回捞：</strong>uncover 多平台（主），查询带组织名；与 subfinder 的测绘源二选一开</li>
+      <li><strong>主动补洞：</strong>alterx/altdns 生成 → puredns/shuffledns（唯一爆破引擎）</li>
+      <li><strong>URL/JS：</strong>urlfinder 或 gau（主）+ katana（主）+ csprecon/jsluice（外冗）</li>
+      <li><strong>IP 面：</strong>dnsx → cdncheck → naabu（非 CDN）→ 可选 asnmap</li>
+      <li><strong>探活指纹：</strong>httpx（主）+ EHole（主）+ FavFreak（外冗）+ 截图一个</li>
+      <li><strong>编排：</strong>自写阶段脚本或 reconftw/rengine 择一；每阶段 <code>sort -u</code> 写入固定文件名</li>
+    </ol>
+    <p class="note">一句话：同质步骤用「工具内多源」买覆盖；异质步骤用「流水线外并集」买互补；不要用「同质多工具」假装冗余。</p>
+  </div>
+
+  <p class="note">数据范围说明：对比基于 <a href="src-asset-6-categories.html">100 个仓库的分类与「收集方式」字段</a>；文章侧检索规模见 workflow / intersect 页。未对每个仓库的 sources 目录做二次爬取，源类型归并来自该字段与项目定位。</p>
+</main>
+</body>
+</html>

@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SRC Scope 资产收集方法论</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f6f5f2;
+    --paper: #fff;
+    --ink: #1c1b19;
+    --muted: #5e5a54;
+    --line: #e4e0d8;
+    --link: #0b57d0;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.65 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  main { max-width: 980px; margin: 0 auto; padding: 36px 20px 72px; }
+  h1 { font-size: 28px; line-height: 1.3; margin: 0 0 8px; }
+  h2 { font-size: 20px; margin: 28px 0 8px; }
+  h3 { font-size: 16px; margin: 16px 0 6px; }
+  p, li { margin: 0 0 8px; }
+  .lead, .note { color: var(--muted); }
+  ol.flow > li { margin: 0 0 6px; }
+  nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0 0 24px;
+  }
+  nav a {
+    color: var(--ink);
+    text-decoration: none;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 6px 12px;
+    font-size: 14px;
+  }
+  section.step, .wrap {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 4px 18px 12px;
+    margin: 12px 0;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  th, td {
+    text-align: left;
+    padding: 8px 10px;
+    border-top: 1px solid var(--line);
+    vertical-align: top;
+  }
+  th { color: var(--muted); font-size: 13px; font-weight: 600; }
+  code {
+    font-family: Consolas, "Sarasa Mono SC", monospace;
+    font-size: 0.92em;
+    background: #f0eee8;
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+  a { color: var(--link); }
+  .verdict {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-left: 4px solid var(--ink);
+    border-radius: 8px;
+    padding: 12px 16px;
+    margin: 0 0 20px;
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>SRC Scope 资产收集方法论</h1>
+  <p class="lead">根据 <a href="src-asset-6-categories.html">6 类开源项目</a>、<a href="src-asset-workflow.html">先读范围再扩</a>、<a href="src-asset-intersect.html">先拉全集再交集</a> 三份材料合并整理。目标：在厂商 SRC 公告范围内，用最短时间拿到尽量全的可测资产清单。</p>
+  <p class="note">停在资产清单与优先级，不写漏洞利用。能不能测始终由公告决定；池子外或范围外的资产只留档，不进测试队列。</p>
+
+  <nav>
+    <a href="#verdict">结论</a>
+    <a href="#two-paths">两条路线</a>
+    <a href="#method">合并顺序</a>
+    <a href="#toolkit">最小工具链</a>
+    <a href="#fast">最快落地</a>
+    <a href="#output">落盘格式</a>
+  </nav>
+
+  <div class="verdict" id="verdict">
+    <p><strong>结论：</strong>最快拿到「公告范围内几乎全量资产」，采用「公司主体铺池 → 被动多源并行 → 公告裁剪 → 只对交集探活」。工具上优先 ProjectDiscovery 一条链，不必先装上百个仓库。</p>
+  </div>
+
+  <h2 id="two-paths">两条路线怎么选</h2>
+  <table>
+    <thead>
+      <tr>
+        <th></th>
+        <th>先读范围再扩（workflow）</th>
+        <th>先拉全集再交集（intersect）</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>种子</td>
+        <td>公告里的域名 / APP / IP</td>
+        <td>公司全称 + 控股子公司</td>
+      </tr>
+      <tr>
+        <td>优点</td>
+        <td>不易出界、上手快</td>
+        <td>不易漏控股公司 / 历史品牌根域</td>
+      </tr>
+      <tr>
+        <td>缺点</td>
+        <td>只写主域时会漏子公司</td>
+        <td>池子大，必须严格裁剪</td>
+      </tr>
+      <tr>
+        <td>何时用</td>
+        <td>公告只给主域、且写死了域名</td>
+        <td>写「本公司及控股子公司」、集团大厂</td>
+      </tr>
+    </tbody>
+  </table>
+  <p class="note">要「最快且尽量全」：用交集路线做根域池；测试队列只跑范围内（以及待确认里准备送审的）。探活和指纹不要打整张池子。</p>
+
+  <h2 id="method">合并后的方法论（8 步）</h2>
+  <ol class="flow">
+    <li>抄公告：允许的根域 / APP / 小程序 / IP；禁止业务；能否自动化、频率限制；主体是「主域」还是「控股子公司」。</li>
+    <li>主体名单：爱企查 / 企查查等 — 全称、曾用名；持股 ≥50% 留下，全资单独标；参股弱关联直接丢掉。</li>
+    <li>根域名一次拉完：备案批量（爱企查 / 小蓝本 / ENScan ICP）+ WHOIS 反查 + APP / 小程序包内域名。</li>
+    <li>子域：先被动，再爆破。证书 / 测绘 / 搜索引擎 / 数据集 → 合并去重 → 泛解析检测 → 字典爆破；JS / CSP / 页面并行挖主机。</li>
+    <li>证书组织名再撒一遍：<code>domain</code> 与 <code>cert="组织名"</code> 用「或」拼；超大集团按子公司切开查。</li>
+    <li>IP 分层：CDN / 云防护 vs 真实 IP vs 历史解析；C 段 / ASN 反查后再对公告，云上邻居不算范围。</li>
+    <li>只对交集探活 + 指纹：test / dev / admin / oa / 旧品牌 / 子公司先测；主站后置。</li>
+    <li>落盘三份清单可重跑：主体 / 根域 / 子域·URL·IP；列清来源步骤、主体、是否在公告内、存活、指纹。</li>
+  </ol>
+
+  <section class="step">
+    <h3>1. 范围与主体</h3>
+    <p>起点不是扫描器，而是公告。范围通常在厂商 SRC 官网、公众号活动推文、补天 / 漏洞盒子项目说明里。只写了主域的，子公司域名默认不在范围内；写了公司整体的，才有必要把股权穿透做全，再裁回公告。</p>
+    <p>公告里的名字经常是品牌。用爱企查、企查查、天眼查或国家企业信用信息公示系统对齐全称、曾用名。控股超过一半的子公司、同一品牌下的产品公司继续查备案；纯财务投资多数直接丢掉。官网「关于我们」、年报和招聘页用来补品牌与产品名。</p>
+  </section>
+
+  <section class="step">
+    <h3>2. 根域名与移动端</h3>
+    <p>国内站点要备案，公司全称可反查网站、APP、小程序。工信部备案适合核对；批量时用爱企查、小蓝本、beianx、ENScan（按控股比例与层级导出 ICP）。根域名往往不止公告那一个：.com 旁常有 app、云、活动、历史品牌后缀。APP、微信小程序和公众号是另一条根域来源；新域名先看主体再决定是否入池。</p>
+  </section>
+
+  <section class="step">
+    <h3>3. 子域：被动优先，爆破补洞</h3>
+    <p>主站防护通常最完整，精力放在子域和边缘系统。被动来源不直接打目标权威 DNS：证书透明度（crt.sh、Censys、CertSpotter）；测绘（FOFA domain/cert、Hunter、Quake、ZoomEye、Shodan）；搜索引擎 <code>site:根域名</code>；数据集（SecurityTrails、DNSDumpster、RapidDNS、VirusTotal、urlscan、GitHub）。</p>
+    <p>被动结果合并去重后，再用字典爆破。爆破前先判断泛解析：随机查不存在的名字，把反复出现的 IP 与相同 TTL 放进黑名单。页面、JS、crossdomain.xml、sitemap、robots.txt、CSP 与爆破并行，不是爆破结束后才做。</p>
+  </section>
+
+  <section class="step">
+    <h3>4. 证书回捞、IP 与裁剪</h3>
+    <p>只拿根域名测绘会漏证书上写成另一品牌或子公司英文名的资产。中小目标尽量拼全；超大目标按业务或子公司切开。解析后地址分三类：CDN / 云防护、直接露出的业务地址、历史解析旧地址。真实地址集中的网段用 IP WHOIS 或网络名称反查，再对一次公告。</p>
+    <p>资产池稳定后用公告裁成三档：<strong>范围内</strong>（点名或主体表述已覆盖）、<strong>待确认</strong>（全资 / 控股过半但未点名，先留池、与审核确认）、<strong>范围外</strong>（参股弱、供应商、同网段别人）。探活和指纹只跑交集与待确认里准备送审的部分。</p>
+  </section>
+
+  <section class="step">
+    <h3>5. 优先级</h3>
+    <p>正式主站和已收敛的核心业务放后面；名称带 test、dev、admin、oa、旧品牌，或落在子公司与活动域名上的系统放前面。指纹用来区分外购 OA、自研业务、测试环境和静态站，方便从交集里挑边缘资产。</p>
+  </section>
+
+  <h2 id="toolkit">最快落地：最小工具链</h2>
+  <p>对应 <a href="src-asset-6-categories.html">6 类开源项目</a> 里的高价值子集。国内 SRC 一篇目标在 1～几小时内出可用资产表，够用就停：</p>
+  <table>
+    <thead>
+      <tr><th>阶段</th><th>做什么</th><th>工具（够用就停）</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>主体 + 备案</td>
+        <td>公司 → 根域全集</td>
+        <td>企查查 / 爱企查、ENScan、备案导出</td>
+      </tr>
+      <tr>
+        <td>被动子域</td>
+        <td>多源并行、不打权威 DNS</td>
+        <td>subfinder（+ API key）；可再并 amass 被动 / OneForAll 被动</td>
+      </tr>
+      <tr>
+        <td>证书 / 测绘回捞</td>
+        <td>组织名、非 Web 端口</td>
+        <td>uncover（FOFA / Hunter / Quake…）+ crt.sh</td>
+      </tr>
+      <tr>
+        <td>校验 + 爆破</td>
+        <td>解析、泛解析、补洞</td>
+        <td>dnsx → puredns / shuffledns（massdns）+ alterx / altdns 置换</td>
+      </tr>
+      <tr>
+        <td>探活</td>
+        <td>只扫交集</td>
+        <td>httpx（标题 / 技术 / 状态）</td>
+      </tr>
+      <tr>
+        <td>端口（可选）</td>
+        <td>非 CDN 真实 IP</td>
+        <td>naabu / masscan</td>
+      </tr>
+      <tr>
+        <td>URL / JS</td>
+        <td>历史 URL、接口、新子域</td>
+        <td>gau / urlfinder + katana + LinkFinder / jsluice</td>
+      </tr>
+      <tr>
+        <td>指纹优先级</td>
+        <td>挑边缘业务</td>
+        <td>EHole / Glass / 测绘标题</td>
+      </tr>
+      <tr>
+        <td>一条龙备选</td>
+        <td>懒人编排</td>
+        <td>reconftw / rengine / ARL（理解流水线后再用）</td>
+      </tr>
+    </tbody>
+  </table>
+  <p class="note">被动源 API key（SecurityTrails、Chaos、FOFA 等）配齐，往往比多装 10 个无 key 工具更快。</p>
+
+  <h2 id="fast">速度关键：并行顺序</h2>
+  <ol class="flow">
+    <li>主体备案拉根域（人工 / 半自动）。</li>
+    <li>同时跑：subfinder + uncover / cert + gau。</li>
+    <li>合并去重 → dnsx → 再爆破。</li>
+    <li>公告裁成三档 → 仅交集 httpx。</li>
+    <li>存活里再跑 JS / 爬虫扩一轮新主机，回灌子域池。</li>
+  </ol>
+
+  <div class="wrap">
+    <h3>一句话对照</h3>
+    <p>先读范围适合控边界；先拉全集再交集适合要全。<strong>最快且全 = 后一种铺池 + 前一种的纪律裁剪 + PD 被动链并行。</strong></p>
+    <p>直接动作清单：</p>
+    <ol>
+      <li>种子用公司，不单用一条域名。</li>
+      <li>被动多源并行一次合并，爆破只补被动缺口。</li>
+      <li>用公告裁池，不要用公告当唯一搜索词；待确认单独挂起。</li>
+      <li>探活 / 指纹 / 端口只打交集；CDN IP 不扫 C 段。</li>
+      <li>优先级：边缘 / 测试 / 子公司 / 旧品牌 &gt; 主站。</li>
+      <li>产出可重跑：主体、根域、子域、IP 分文件；公告一变只重裁 + 增量被动。</li>
+    </ol>
+  </div>
+
+  <h2 id="output">建议落盘格式</h2>
+  <p>最后一张表至少有这些列：资产、类型（根域、子域、IP、APP、小程序）、从哪一步来的、对应哪家主体、是否落在公告里（范围内 / 待确认 / 范围外）、是否存活、指纹或标题。</p>
+  <p>分文件存放，便于重跑与裁剪：</p>
+  <ul>
+    <li><code>entities.txt</code> — 公司全称主体名单</li>
+    <li><code>roots.txt</code> — 根域名全集</li>
+    <li><code>subs.txt</code> — 子域名</li>
+    <li><code>urls.txt</code> — URL / 接口</li>
+    <li><code>ips.txt</code> — 解析与历史 IP（标 CDN）</li>
+    <li><code>in-scope.*</code> — 裁剪后的测试队列</li>
+  </ul>
+
+  <p class="note">相关材料：<a href="src-asset-workflow.html">从厂商范围出发的通用流程</a> · <a href="src-asset-intersect.html">先拉全公司资产再与范围取交集</a> · <a href="src-asset-6-categories.html">6 类开源项目清单</a> · <a href="src-asset-step-redundancy.html">同一步骤的选型与多源冗余对比</a> · <a href="src-asset-step12-verified.html">步骤 1–2 实跑验证</a> · <a href="src-asset-step12-practice.html">实践效果对比与自动化</a></p>
+</main>
+</body>
+</html>

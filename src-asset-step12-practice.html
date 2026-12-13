@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>步骤 1–2 实践效果对比与自动化</title>
+<style>
+  :root { color-scheme: light; --bg:#f6f5f2; --paper:#fff; --ink:#1c1b19; --muted:#5e5a54; --line:#e4e0d8; --link:#0b57d0; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.6 "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+  main { max-width:1080px; margin:0 auto; padding:32px 20px 72px; }
+  h1 { font-size:28px; margin:0 0 8px; }
+  h2 { font-size:20px; margin:28px 0 8px; }
+  .lead,.note { color:var(--muted); }
+  .verdict, section { background:var(--paper); border:1px solid var(--line); border-radius:12px; padding:8px 18px 14px; margin:12px 0; }
+  .verdict { border-left:4px solid var(--ink); border-radius:8px; }
+  table { width:100%; border-collapse:collapse; background:var(--paper); }
+  th,td { text-align:left; padding:8px 10px; border-top:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-size:13px; }
+  code { font-family:Consolas,monospace; background:#f0eee8; padding:1px 5px; border-radius:4px; font-size:0.9em; }
+  a { color:var(--link); }
+</style>
+</head>
+<body>
+<main>
+  <h1>步骤 1–2：实践效果对比 → 自动化工具</h1>
+  <p class="lead">不是只按仓库简介选型。下面是同一探针「北京百度网讯科技有限公司」在本机实跑后的结果，并据此做成 <a href="step12_auto/README.md">step12_auto</a>。</p>
+  <p class="note">对照：<a href="src-asset-step12-verified.html">先前验证页</a> · <a href="src-asset-step-redundancy.html">多源冗余</a></p>
+
+  <div class="verdict">
+    <h2 style="margin-top:8px">选谁做成自动化</h2>
+    <p>覆盖面并列最优且可无 Cookie 跑通的是 <strong>icpcli</strong> 与 <strong>ymicp</strong>（web=312，app=146，mapp=150）。自动化默认用 icpcli，ymicp 作备用引擎。WHOIS/RDAP 不进主链；<code>icpquery</code> 现网验证码已挂；ENScan/IEyes 需 Cookie，未纳入默认可跑路径。</p>
+  </div>
+
+  <section>
+    <h2>同探针对比（首页 pageSize=26）</h2>
+    <table>
+      <thead><tr><th>工具</th><th>类型</th><th>耗时</th><th>total</th><th>pages</th><th>返回条数</th><th>样例</th></tr></thead>
+      <tbody>
+        <tr><td>icpcli</td><td>web</td><td>1098 ms</td><td>312</td><td>12</td><td>26</td><td>aipage.com, smartapps.cn, huoyanyunying.com, bchdemo.site, baidussl.site</td></tr>
+        <tr><td>ymicp</td><td>web</td><td>1946 ms</td><td>312</td><td>12</td><td>26</td><td>paddlepaddle.org.cn, baidu-3img.cn, yunjiasudns.com, videomind.cn, yjsops.com</td></tr>
+        <tr><td>icpcli</td><td>app</td><td>2141 ms</td><td>146</td><td>6</td><td>26</td><td>爱企查, 社区服务, 懂你模式, 车家互联, 百度爱采购</td></tr>
+        <tr><td>ymicp</td><td>app</td><td>2562 ms</td><td>146</td><td>6</td><td>26</td><td>游帮帮加速器, 度小镜, 百度手机卫士, 预约保养, 百度AI同传</td></tr>
+        <tr><td>icpcli</td><td>mapp</td><td>2130 ms</td><td>150</td><td>6</td><td>26</td><td>小度智选商城, 本地惠生活, AIPage模板, 百度美学辞典, 百度智能咨询页</td></tr>
+        <tr><td>ymicp</td><td>mapp</td><td>2445 ms</td><td>150</td><td>6</td><td>26</td><td>小度智选商城, 本地惠生活, AIPage模板, 百度美学辞典, 百度智能咨询页</td></tr>
+        <tr><td>RDAP</td><td>whois</td><td>343 ms</td><td>1</td><td>—</td><td>1</td><td>仅注册商 MarkMonitor，无主办单位</td></tr>
+        <tr><td>icpquery 1.3.0</td><td>web/app</td><td>907 / 442 ms</td><td>—</td><td>—</td><td>0</td><td>验证码 CaptchaModule 缺 secretKey/wordCount，现网不可用</td></tr>
+      </tbody>
+    </table>
+    <p class="note">两边 total 完全一致；首页域名排序不稳定，自动化去重必须按域名本身。原始 JSON 在 <code>_verify/compare/</code>。</p>
+  </section>
+
+  <section>
+    <h2>未纳入默认可跑路径的「更全」项目</h2>
+    <table>
+      <thead><tr><th>项目</th><th>看起来更全的地方</th><th>实践卡点</th></tr></thead>
+      <tbody>
+        <tr><td>wgpsec/ENScan_GO 及镜像</td><td>股权穿透 + ICP + APP + 公众号</td><td>上游仓库 404；需爱企查/天眼查 Cookie</td></tr>
+        <tr><td>SiJiDo/IEyes</td><td>天眼查子公司递归 + 备案</td><td>必须 auth_token；有滑块校验</td></tr>
+        <tr><td>kelvinBen/AppInfoScanner</td><td>从 APK/IPA/H5 抽接口域名</td><td>输入是安装包，不是公司名；补 ICP 名称之后的缺口</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>自动化工具</h2>
+    <p>目录：<code>step12_auto/</code></p>
+    <p><code>python step12_collect.py -f entities.example.txt -o out --types web,app,mapp</code></p>
+    <p>能力：按主体名单自动拉 web/app/mapp/kapp，按 <code>pages</code> 翻页，写出 <code>roots.txt</code>、<code>apps.txt</code>、<code>miniprograms.txt</code>、<code>assets.csv</code>、<code>raw.json</code>。</p>
+    <p class="note">同日稍后再次全量翻页时，工信部侧返回「创宇盾拦截」/ token 失败。这是频率限制，不是覆盖差异。限流缓解后用同一命令即可重跑；工具已识别非 200 / 拦截并报错。</p>
+  </section>
+</main>
+</body>
+</html>

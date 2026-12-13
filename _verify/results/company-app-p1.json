@@ -1,0 +1,138 @@
+﻿{
+  "code": 200,
+  "msg": "操作成功",
+  "params": {
+    "endRow": 9,
+    "hasNextPage": false,
+    "hasPreviousPage": false,
+    "isFirstPage": true,
+    "isLastPage": true,
+    "list": [
+      {
+        "contentTypeName": "",
+        "dataId": 7604624,
+        "mainLicence": "京ICP证030173号",
+        "natureName": "企业",
+        "serviceLicence": "京ICP证030173号-187A",
+        "serviceName": "爱企查",
+        "serviceType": 6,
+        "unitName": "北京百度网讯科技有限公司",
+        "updateRecordTime": "2026-09-11 15:22:41"
+      },
+      {
+        "contentTypeName": "",
+        "dataId": 7604677,
+        "mainLicence": "京ICP证030173号",
+        "natureName": "企业",
+        "serviceLicence": "京ICP证030173号-267A",
+        "serviceName": "社区服务",
+        "serviceType": 6,
+        "unitName": "北京百度网讯科技有限公司",
+        "updateRecordTime": "2023-12-14 13:33:57"
+      },
+      {
+        "contentTypeName": "",
+        "dataId": 7604688,
+        "mainLicence": "京ICP证030173号",
+        "natureName": "企业",
+        "serviceLicence": "京ICP证030173号-282A",
+        "serviceName": "懂你模式",
+        "serviceType": 6,
+        "unitName": "北京百度网讯科技有限公司",
+        "updateRecordTime": "2024-01-02 14:31:43"
+      },
+      {
+        "contentTypeName": "",
+        "dataId": 7604711,
+        "mainLicence": "京ICP证030173号",
+        "natureName": "企业",
+        "serviceLicence": "京ICP证030173号-309A",
+        "serviceName": "车家互联",
+        "serviceType": 6,
+        "unitName": "北京百度网讯科技有限公司",
+        "updateRecordTime": "2024-01-25 13:14:19"
+      },
+      {
+        "contentTypeName": "药品和医疗器械",
+        "dataId": 7604728,
+        "mainLicence": "京ICP证030173号",
+        "natureName": "企业",
+        "serviceLicence": "京ICP证030173号-343A",
+        "serviceName": "百度爱采购",
+        "serviceType": 6,
+        "unitName": "北京百度网讯科技有限公司",
+        "updateRecordTime": "2024-03-08 08:11:16"
+      },
+      {
+        "contentTypeName": "",
+        "dataId": 7604747,
+        "mainLicence": "京ICP证030173号",
+        "natureName": "企业",
+        "serviceLicence": "京ICP证030173号-457A",
+        "serviceName": "积分商城",
+        "serviceType": 6,
+        "unitName": "北京百度网讯科技有限公司",
+        "updateRecordTime": "2024-07-10 09:52:42"
+      },
+      {
+        "contentTypeName": "",
+        "dataId": 7604659,
+        "mainLicence": "京ICP证030173号",
+        "natureName": "企业",
+        "serviceLicence": "京ICP证030173号-236A",
+        "serviceName": "文心",
+        "serviceType": 6,
+        "unitName": "北京百度网讯科技有限公司",
+        "updateRecordTime": "2025-10-21 14:05:10"
+      },
+      {
+        "contentTypeName": "",
+        "dataId": 7604663,
+        "mainLicence": "京ICP证030173号",
+        "natureName": "企业",
+        "serviceLicence": "京ICP证030173号-248A",
+        "serviceName": "百度新闻",
+        "serviceType": 6,
+        "unitName": "北京百度网讯科技有限公司",
+        "updateRecordTime": "2023-12-04 10:29:53"
+      },
+      {
+        "contentTypeName": "",
+        "dataId": 7604694,
+        "mainLicence": "京ICP证030173号",
+        "natureName": "企业",
+        "serviceLicence": "京ICP证030173号-288A",
+        "serviceName": "随心拍",
+        "serviceType": 6,
+        "unitName": "北京百度网讯科技有限公司",
+        "updateRecordTime": "2024-01-02 14:31:43"
+      },
+      {
+        "contentTypeName": "文化,广播电影电视节目",
+        "dataId": 7604707,
+        "mainLicence": "京ICP证030173号",
+        "natureName": "企业",
+        "serviceLicence": "京ICP证030173号-305A",
+        "serviceName": "星途唱吧",
+        "serviceType": 6,
+        "unitName": "北京百度网讯科技有限公司",
+        "updateRecordTime": "2024-01-25 13:14:19"
+      }
+    ],
+    "navigateFirstPage": 1,
+    "navigateLastPage": 1,
+    "navigatePages": 8,
+    "navigatepageNums": [
+      1
+    ],
+    "nextPage": 0,
+    "pageNum": 1,
+    "pageSize": 10,
+    "pages": 15,
+    "prePage": 0,
+    "size": 10,
+    "startRow": 0,
+    "total": 146
+  },
+  "success": true
+}

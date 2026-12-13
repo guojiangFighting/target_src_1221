@@ -1,0 +1,31 @@
+[
+  {
+    "entity": "北京百度网讯科技有限公司",
+    "by_type": {
+      "web": {
+        "entity": "北京百度网讯科技有限公司",
+        "type": "web",
+        "total_reported": 0,
+        "pages_reported": 0,
+        "fetched": 0,
+        "items": []
+      },
+      "app": {
+        "entity": "北京百度网讯科技有限公司",
+        "type": "app",
+        "total_reported": 0,
+        "pages_reported": 0,
+        "fetched": 0,
+        "items": []
+      },
+      "mapp": {
+        "entity": "北京百度网讯科技有限公司",
+        "type": "mapp",
+        "total_reported": 0,
+        "pages_reported": 0,
+        "fetched": 0,
+        "items": []
+      }
+    }
+  }
+]

@@ -1,0 +1,6 @@
+{
+  "tool": "icpquery",
+  "type": "web",
+  "ms": 907,
+  "error": "2 validation errors for CaptchaModule\nsecretKey\n  Field required [type=missing, input_value={'smallImage': 'iVBORw0KG...3d8387c4', 'height': 24}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\nwordCount\n  Field required [type=missing, input_value={'smallImage': 'iVBORw0KG...3d8387c4', 'height': 24}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+}

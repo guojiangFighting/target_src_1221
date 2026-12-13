@@ -1,0 +1,124 @@
+[
+  {
+    "tool": "icpcli",
+    "type": "web",
+    "ms": 1098,
+    "exit": 0,
+    "total": 312,
+    "pages": 12,
+    "size": 26,
+    "returned": 26,
+    "sample": [
+      "aipage.com",
+      "smartapps.cn",
+      "huoyanyunying.com",
+      "bchdemo.site",
+      "baidussl.site"
+    ],
+    "success": true
+  },
+  {
+    "tool": "icpcli",
+    "type": "app",
+    "ms": 2141,
+    "exit": 0,
+    "total": 146,
+    "pages": 6,
+    "size": 26,
+    "returned": 26,
+    "sample": [
+      "爱企查",
+      "社区服务",
+      "懂你模式",
+      "车家互联",
+      "百度爱采购"
+    ],
+    "success": true
+  },
+  {
+    "tool": "icpcli",
+    "type": "mapp",
+    "ms": 2130,
+    "exit": 0,
+    "total": 150,
+    "pages": 6,
+    "size": 26,
+    "returned": 26,
+    "sample": [
+      "小度智选商城",
+      "本地惠生活",
+      "AIPage模板",
+      "百度美学辞典",
+      "百度智能咨询页"
+    ],
+    "success": true
+  },
+  {
+    "tool": "ymicp",
+    "type": "web",
+    "ms": 1946,
+    "exit": 0,
+    "total": 312,
+    "pages": 12,
+    "size": 26,
+    "returned": 26,
+    "sample": [
+      "paddlepaddle.org.cn",
+      "baidu-3img.cn",
+      "yunjiasudns.com",
+      "videomind.cn",
+      "yjsops.com"
+    ],
+    "success": true
+  },
+  {
+    "tool": "ymicp",
+    "type": "app",
+    "ms": 2562,
+    "exit": 0,
+    "total": 146,
+    "pages": 6,
+    "size": 26,
+    "returned": 26,
+    "sample": [
+      "游帮帮加速器",
+      "度小镜",
+      "百度手机卫士",
+      "预约保养",
+      "百度AI同传"
+    ],
+    "success": true
+  },
+  {
+    "tool": "ymicp",
+    "type": "mapp",
+    "ms": 2445,
+    "exit": 0,
+    "total": 150,
+    "pages": 6,
+    "size": 26,
+    "returned": 26,
+    "sample": [
+      "小度智选商城",
+      "本地惠生活",
+      "AIPage模板",
+      "百度美学辞典",
+      "百度智能咨询页"
+    ],
+    "success": true
+  },
+  {
+    "tool": "rdap",
+    "type": "whois",
+    "ms": 343,
+    "exit": 0,
+    "ldh": "BAIDU.COM",
+    "entity_roles": [
+      [
+        "registrar"
+      ]
+    ],
+    "registrant_visible": false,
+    "domains_returned": 1
+  }
+]
