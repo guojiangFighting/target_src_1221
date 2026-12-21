@@ -28,6 +28,26 @@ def _lines(path: Path) -> list[str]:
     return [ln.strip() for ln in path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
 
 
+def _display_urls(outdir: Path, classify: Any) -> list[str]:
+    listed = _lines(outdir / "step_7" / "display_urls.txt")
+    if listed:
+        return listed
+    if not isinstance(classify, list):
+        return []
+    try:
+        from common.http_classify import apply_quality, is_display_eligible
+    except Exception:  # noqa: BLE001
+        return []
+    out: list[str] = []
+    for row in classify:
+        if not isinstance(row, dict) or not row.get("url"):
+            continue
+        apply_quality(row)
+        if is_display_eligible(row):
+            out.append(str(row.get("url")))
+    return out
+
+
 def build_snapshot(outdir: Path) -> dict[str, Any]:
     hosts = _lines(outdir / "merged" / "host_pool_all.txt") or _lines(outdir / "merged" / "host_pool.txt")
     urls = _lines(outdir / "merged" / "url_pool.txt")
@@ -36,6 +56,7 @@ def build_snapshot(outdir: Path) -> dict[str, Any]:
     classified_urls = []
     if isinstance(classify, list):
         classified_urls = [str(r.get("url") or "") for r in classify if isinstance(r, dict) and r.get("url")]
+    display = _display_urls(outdir, classify)
     return {
         "kind": "asset_snapshot",
         "definition": "new_assets",
@@ -44,6 +65,7 @@ def build_snapshot(outdir: Path) -> dict[str, Any]:
         "hosts": sorted(set(hosts)),
         "urls": sorted(set(urls)),
         "live_urls": sorted(set(live)),
+        "display_urls": sorted(set(display)),
         "classified_urls": sorted(set(classified_urls)),
     }
 
@@ -61,7 +83,7 @@ def diff_snapshots(prev: dict[str, Any] | None, cur: dict[str, Any]) -> dict[str
         "cur_run": cur.get("run_id"),
         "compared_at": utc_now(),
     }
-    for key in ("hosts", "urls", "live_urls", "classified_urls"):
+    for key in ("hosts", "urls", "live_urls", "display_urls", "classified_urls"):
         a, b = _set(prev, key), _set(cur, key)
         added = sorted(b - a)
         removed = sorted(a - b)
@@ -72,9 +94,11 @@ def diff_snapshots(prev: dict[str, Any] | None, cur: dict[str, Any]) -> dict[str
             "removed_count": len(removed),
             "unchanged_count": len(a & b),
         }
+    display_added = out.get("display_urls", {}).get("added_count") or 0
+    live_added = out["live_urls"]["added_count"]
     out["score"] = (
         out["hosts"]["added_count"] * 3
-        + out["live_urls"]["added_count"] * 5
+        + (display_added or live_added) * 5
         + out["urls"]["added_count"]
     )
     return out

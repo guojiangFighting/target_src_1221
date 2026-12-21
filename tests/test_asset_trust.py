@@ -15,8 +15,11 @@ sys.path.insert(0, str(ROOT / "step8_auto"))
 sys.path.insert(0, str(ROOT / "step7_auto"))
 
 from common.http_classify import (  # noqa: E402
+    apply_quality,
     classify_bucket,
+    classify_quality,
     is_confirmed_live,
+    is_display_eligible,
     is_waf_or_block,
     mark_catchall,
 )
@@ -131,6 +134,76 @@ class ClassifyTests(unittest.TestCase):
         mark_catchall(rows)
         self.assertTrue(all(r.get("bucket") == "catchall" for r in rows))
         self.assertTrue(all(r.get("live") is False for r in rows))
+        self.assertTrue(all(r.get("quality_state") == "catchall" for r in rows))
+        self.assertTrue(all(r.get("display_eligible") is False for r in rows))
+
+
+class SiteQualityTests(unittest.TestCase):
+    def test_soft_404_title_hidden_even_on_200(self) -> None:
+        row = {
+            "url": "https://x.example.com/missing",
+            "status_code": 200,
+            "title": "页面不存在",
+            "tech": ["nginx"],
+        }
+        self.assertFalse(is_confirmed_live(row))
+        q = classify_quality(row)
+        self.assertEqual(q["quality_state"], "soft_404")
+        self.assertFalse(q["display_eligible"])
+
+    def test_nginx_welcome_is_placeholder(self) -> None:
+        row = {
+            "url": "https://old.example.com/",
+            "status_code": 200,
+            "title": "Welcome to nginx!",
+            "tech": ["nginx"],
+        }
+        self.assertFalse(is_confirmed_live(row))
+        q = classify_quality(row)
+        self.assertEqual(q["quality_state"], "placeholder")
+        self.assertFalse(is_display_eligible(row))
+
+    def test_plain_welcome_title_stays_visible(self) -> None:
+        row = {
+            "url": "https://grafana.example.com/",
+            "status_code": 200,
+            "title": "Welcome",
+            "tech": ["nginx"],
+            "bucket": "admin_candidate",
+        }
+        q = classify_quality(row)
+        self.assertEqual(q["quality_state"], "active")
+        self.assertTrue(q["display_eligible"])
+        self.assertTrue(is_confirmed_live(row))
+
+    def test_auth_wall_stays_visible(self) -> None:
+        row = {
+            "url": "https://oa.example.com/",
+            "status_code": 403,
+            "title": "需要登录",
+            "tech": [],
+            "bucket": "auth_wall",
+        }
+        q = classify_quality(row)
+        self.assertEqual(q["quality_state"], "restricted")
+        self.assertTrue(q["display_eligible"])
+
+    def test_spa_shell_stays_visible(self) -> None:
+        row = {
+            "url": "https://app.example.com/",
+            "status_code": 200,
+            "title": "加载中...",
+            "tech": ["Vue.js", "webpack"],
+        }
+        q = classify_quality(row)
+        self.assertEqual(q["quality_state"], "spa_shell")
+        self.assertTrue(q["display_eligible"])
+
+    def test_apply_quality_on_legacy_row(self) -> None:
+        row = {"url": "https://a.example.com/", "status_code": 200, "title": "Welcome to nginx!", "tech": ["nginx"]}
+        apply_quality(row)
+        self.assertEqual(row["quality_state"], "placeholder")
+        self.assertFalse(row["display_eligible"])
 
 
 class PathSafetyTests(unittest.TestCase):
@@ -183,10 +256,18 @@ class RankAndSnapshotTests(unittest.TestCase):
         self.assertEqual(unique_pool_urls(urls), ["https://sso.example.com/login"])
 
     def test_diff(self) -> None:
-        prev = {"run_id": "a", "hosts": ["a.com"], "urls": [], "live_urls": [], "classified_urls": []}
-        cur = {"run_id": "b", "hosts": ["a.com", "b.com"], "urls": [], "live_urls": [], "classified_urls": []}
+        prev = {"run_id": "a", "hosts": ["a.com"], "urls": [], "live_urls": [], "display_urls": [], "classified_urls": []}
+        cur = {
+            "run_id": "b",
+            "hosts": ["a.com", "b.com"],
+            "urls": [],
+            "live_urls": ["https://b.com/"],
+            "display_urls": ["https://b.com/"],
+            "classified_urls": [],
+        }
         d = diff_snapshots(prev, cur)
         self.assertEqual(d["hosts"]["added"], ["b.com"])
+        self.assertEqual(d["display_urls"]["added"], ["https://b.com/"])
         self.assertGreaterEqual(d["score"], 3)
 
 

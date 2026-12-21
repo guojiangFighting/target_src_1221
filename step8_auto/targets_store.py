@@ -16,7 +16,7 @@ WORKSPACE = ROOT.parent
 if str(WORKSPACE) not in sys.path:
     sys.path.insert(0, str(WORKSPACE))
 
-from common.runtime import atomic_write_json, data_dir, utc_now  # noqa: E402
+from common.runtime import atomic_write_json, data_dir, read_json, utc_now  # noqa: E402
 
 DOMAIN_RE = re.compile(
     r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$",
@@ -36,12 +36,12 @@ def _read_json(path: Path, default: Any) -> Any:
     if not path.exists():
         return default
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return read_json(path)
     except Exception:  # noqa: BLE001
         bak = path.with_suffix(path.suffix + ".bak")
         if bak.exists():
             try:
-                return json.loads(bak.read_text(encoding="utf-8"))
+                return read_json(bak)
             except Exception:  # noqa: BLE001
                 return default
         return default

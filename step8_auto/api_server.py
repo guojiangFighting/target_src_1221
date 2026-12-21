@@ -35,6 +35,7 @@ if str(WORKSPACE) not in sys.path:
 from pipeline import PROFILES, Pipeline, RunConfig  # noqa: E402
 from dedupe import normalize_host  # noqa: E402
 from common.bins import which_tool  # noqa: E402
+from common.http_classify import apply_quality, is_display_eligible  # noqa: E402
 from common.pathsafety import is_within, safe_run_name  # noqa: E402
 from common.progress import build_progress  # noqa: E402
 from common.runtime import (  # noqa: E402
@@ -45,6 +46,7 @@ from common.runtime import (  # noqa: E402
     data_dir,
     is_loopback_host,
     now_local,
+    read_json,
     require_safe_bind,
     runs_dir,
     tz_name,
@@ -236,16 +238,35 @@ def _run_one(run_id: str, cfg: RunConfig) -> None:
         tb = traceback.format_exc()
         log(f"ERROR: {exc}")
         log(tb)
+        failed_state = {
+            "run_id": run_id,
+            "status": "failed",
+            "profile": cfg.profile,
+            "error": str(exc),
+            "finished_at": utc_now(),
+        }
+        sp = cfg.outdir / "pipeline_state.json"
+        if sp.exists():
+            try:
+                disk = read_json(sp)
+                if isinstance(disk, dict):
+                    disk.update(failed_state)
+                    failed_state = disk
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            atomic_write_json(sp, failed_state)
+            atomic_write_json(
+                cfg.outdir / "progress.json",
+                _public_progress(build_progress({"status": "failed", "error": str(exc)})),
+            )
+        except Exception:  # noqa: BLE001
+            pass
         with _lock:
             _runs[run_id]["status"] = "failed"
             _runs[run_id]["error"] = str(exc)
             _runs[run_id]["finished_at"] = utc_now()
-            sp = cfg.outdir / "pipeline_state.json"
-            if sp.exists():
-                try:
-                    _runs[run_id]["state"] = json.loads(sp.read_text(encoding="utf-8"))
-                except Exception:  # noqa: BLE001
-                    pass
+            _runs[run_id]["state"] = failed_state
     _persist_queue()
 
 
@@ -270,14 +291,14 @@ def _progress_for(outdir: Path, status_hint: str = "") -> dict[str, Any]:
     p = outdir / "progress.json"
     if p.exists():
         try:
-            return _public_progress(json.loads(p.read_text(encoding="utf-8")))
+            return _public_progress(read_json(p))
         except Exception:  # noqa: BLE001
             pass
     st_path = outdir / "pipeline_state.json"
     state: dict[str, Any] = {}
     if st_path.exists():
         try:
-            state = json.loads(st_path.read_text(encoding="utf-8"))
+            state = read_json(st_path)
         except Exception:  # noqa: BLE001
             state = {}
     if status_hint and not state.get("status"):
@@ -313,7 +334,7 @@ def _cfg_from_outdir(outdir: Path) -> RunConfig | None:
     meta: dict[str, Any] = {}
     if meta_path.exists():
         try:
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            meta = read_json(meta_path)
         except Exception:  # noqa: BLE001
             meta = {}
     entities = outdir / "entities.txt"
@@ -393,7 +414,7 @@ def _enqueue_prepared(
             "title": title,
         }
         _pending_cfg[run_id] = cfg
-    _job_q.put(run_id)
+    # 先落盘再入队，避免执行器与入队同时写同一状态文件
     atomic_write_json(
         outdir / "pipeline_state.json",
         {
@@ -405,6 +426,7 @@ def _enqueue_prepared(
         },
     )
     atomic_write_json(outdir / "progress.json", _public_progress(build_progress({"status": "queued"})))
+    _job_q.put(run_id)
     _persist_queue()
     if target_id:
         mark_target_run(target_id, run_id, scheduled_date=now_local().strftime("%Y-%m-%d") if scheduled else "")
@@ -446,7 +468,7 @@ def _recover_queue() -> None:
     qp = _queue_state_path()
     if qp.exists():
         try:
-            saved = json.loads(qp.read_text(encoding="utf-8"))
+            saved = read_json(qp)
         except Exception:  # noqa: BLE001
             saved = {}
     wanted = []
@@ -464,7 +486,7 @@ def _recover_queue() -> None:
         if not st.exists():
             continue
         try:
-            status = str(json.loads(st.read_text(encoding="utf-8")).get("status") or "")
+            status = str((read_json(st) or {}).get("status") or "")
         except Exception:  # noqa: BLE001
             continue
         if status in {"queued", "running"} and p.name not in wanted:
@@ -478,7 +500,7 @@ def _recover_queue() -> None:
             continue
         st_path = outdir / "pipeline_state.json"
         try:
-            disk_status = str(json.loads(st_path.read_text(encoding="utf-8")).get("status") or "") if st_path.exists() else ""
+            disk_status = str((read_json(st_path) or {}).get("status") or "") if st_path.exists() else ""
         except Exception:  # noqa: BLE001
             disk_status = ""
         if disk_status in {"cancelled", "ok", "degraded", "failed"}:
@@ -490,7 +512,7 @@ def _recover_queue() -> None:
         rc = outdir / "run_config.json"
         if rc.exists():
             try:
-                meta = json.loads(rc.read_text(encoding="utf-8"))
+                meta = read_json(rc)
             except Exception:  # noqa: BLE001
                 meta = {}
         # 中断后续跑：不强制全量重来，已完成步骤走缓存
@@ -682,7 +704,7 @@ def list_runs() -> list[dict[str, Any]]:
         profile = ""
         if st.exists():
             try:
-                data = json.loads(st.read_text(encoding="utf-8"))
+                data = read_json(st)
                 status = data.get("status", status)
                 profile = data.get("profile", "")
             except Exception:  # noqa: BLE001
@@ -701,7 +723,7 @@ def list_runs() -> list[dict[str, Any]]:
         tj = p / "target.json"
         if tj.exists():
             try:
-                title = str((json.loads(tj.read_text(encoding="utf-8")) or {}).get("name") or "")
+                title = str((read_json(tj) or {}).get("name") or "")
             except Exception:  # noqa: BLE001
                 title = ""
         if not title:
@@ -710,7 +732,7 @@ def list_runs() -> list[dict[str, Any]]:
             title = ents[0] if ents else (roots_in[0] if roots_in else "")
         if st.exists():
             try:
-                started_at = str(json.loads(st.read_text(encoding="utf-8")).get("started_at") or "")
+                started_at = str((read_json(st) or {}).get("started_at") or "")
             except Exception:  # noqa: BLE001
                 started_at = ""
         items.append(
@@ -909,7 +931,7 @@ def get_run(run_id: str) -> dict[str, Any]:
     st = outdir / "pipeline_state.json"
     state = {}
     if st.exists():
-        state = json.loads(st.read_text(encoding="utf-8"))
+        state = read_json(st)
     return {
         "id": run_id,
         "status": state.get("status", "unknown"),
@@ -942,7 +964,7 @@ def get_summary(run_id: str) -> dict[str, Any]:
     if not p.exists():
         st = _run_dir(run_id) / "pipeline_state.json"
         if st.exists():
-            return json.loads(st.read_text(encoding="utf-8"))
+            return read_json(st)
         raise HTTPException(404, "summary not ready")
     return json.loads(p.read_text(encoding="utf-8"))
 
@@ -1014,10 +1036,14 @@ def get_inventory(run_id: str) -> dict[str, Any]:
 
     classify_hosts: set[str] = set()
     assets: list[dict[str, Any]] = []
+    quality_counts: dict[str, int] = {}
     for row in classify:
+        apply_quality(row)
         h = normalize_host(str(row.get("host") or row.get("url") or "")) or str(row.get("host") or "").strip().lower()
         if h:
             classify_hosts.add(h)
+        qs = str(row.get("quality_state") or "active")
+        quality_counts[qs] = quality_counts.get(qs, 0) + 1
         assets.append(
             {
                 "kind": "web",
@@ -1032,6 +1058,10 @@ def get_inventory(run_id: str) -> dict[str, Any]:
                 "live": bool(row.get("live")),
                 "tech": row.get("tech") or [],
                 "webserver": row.get("webserver") or "",
+                "quality_state": qs,
+                "quality_label": row.get("quality_label") or qs,
+                "quality_reason": row.get("quality_reason") or "",
+                "display_eligible": bool(is_display_eligible(row)),
             }
         )
 
@@ -1080,6 +1110,10 @@ def get_inventory(run_id: str) -> dict[str, Any]:
                 "live": False,
                 "tech": [],
                 "webserver": "",
+                "quality_state": "unprobed" if not probed else "evidence_only",
+                "quality_label": "未探测" if not probed else "无响应",
+                "quality_reason": "",
+                "display_eligible": True,
             }
         )
 
@@ -1109,7 +1143,7 @@ def get_inventory(run_id: str) -> dict[str, Any]:
     tj = outdir / "target.json"
     if tj.exists():
         try:
-            target_meta = json.loads(tj.read_text(encoding="utf-8")) or {}
+            target_meta = read_json(tj) or {}
         except Exception:  # noqa: BLE001
             target_meta = {}
     increment = None
@@ -1119,6 +1153,19 @@ def get_inventory(run_id: str) -> dict[str, Any]:
             increment = json.loads(diff_path.read_text(encoding="utf-8"))
         except Exception:  # noqa: BLE001
             increment = None
+    if isinstance(increment, dict):
+        display_now = {
+            str(a.get("url") or "")
+            for a in assets
+            if a.get("kind") == "web" and a.get("display_eligible") and a.get("url")
+        }
+        live_added = list(((increment.get("live_urls") or {}).get("added") or []))
+        display_added = list(((increment.get("display_urls") or {}).get("added") or []))
+        if not display_added:
+            display_added = [u for u in live_added if u in display_now]
+        increment = dict(increment)
+        increment["display_added"] = display_added
+        increment["display_added_count"] = len(display_added)
     title = str(target_meta.get("name") or "") or (
         "货拉拉已收集资产" if run_id.lower() == "huolala" else run_id
     )
@@ -1148,10 +1195,13 @@ def get_inventory(run_id: str) -> dict[str, Any]:
             "http_live": step7_summary.get("http_live"),
             "classified": len(classify),
             "confirmed_live": step7_summary.get("live", len(live)),
+            "display_eligible": sum(1 for a in assets if a.get("kind") == "web" and a.get("display_eligible")),
+            "hidden_noise": sum(1 for a in assets if a.get("kind") == "web" and not a.get("display_eligible")),
             "candidates": step7_summary.get("candidates"),
             "hosts_inventory": len(assets),
             "probed": sum(1 for a in assets if a.get("probed")),
         },
+        "quality_counts": quality_counts,
         "buckets": buckets,
         "ip_summary": ip_summary,
         "step7_status": step7_summary.get("status"),
@@ -1202,7 +1252,8 @@ def api_list_targets() -> dict[str, Any]:
                 diff = json.loads(diff_path.read_text(encoding="utf-8"))
                 item["last_increment"] = {
                     "hosts_added": (diff.get("hosts") or {}).get("added_count"),
-                    "live_added": (diff.get("live_urls") or {}).get("added_count"),
+                    "live_added": (diff.get("display_urls") or {}).get("added_count")
+                    or (diff.get("live_urls") or {}).get("added_count"),
                     "urls_added": (diff.get("urls") or {}).get("added_count"),
                     "score": diff.get("score"),
                     "prev_run": diff.get("prev_run"),

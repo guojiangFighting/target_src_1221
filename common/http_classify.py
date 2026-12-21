@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""HTTP 探活与分桶：WAF/泛响应去噪，主机名关键词只作疑似。"""
+"""HTTP 探活、分桶与站点质量：WAF/泛响应去噪，主机名关键词只作疑似。"""
 from __future__ import annotations
 
 import hashlib
@@ -28,6 +28,91 @@ WAF_SERVER_RE = re.compile(r"cloudflare|yunjiasu|wangsu|akamai.?ghost", re.I)
 # Cloudflare 拦截页常见极短正文
 WAF_SMALL_BODIES = {16, 17, 18}
 
+QUALITY_VERSION = "site-quality-v1"
+VISIBLE_QUALITY_STATES = frozenset({"active", "restricted", "spa_shell", "transient_block"})
+HIDDEN_QUALITY_STATES = frozenset(
+    {"soft_404", "placeholder", "redirect_alias", "protocol_error", "waf", "catchall", "evidence_only"}
+)
+
+SOFT_404_TITLE_PATTERNS = (
+    re.compile(r"访问的页面不存在", re.I),
+    re.compile(r"(?:页面|网页|资源).{0,16}(?:不存在|未找到)", re.I),
+    re.compile(r"(?:page|resource).{0,16}(?:not\s+found|missing)", re.I),
+    re.compile(r"\b404\b.{0,12}not\s+found", re.I),
+    re.compile(r"^\s*(?:404\s+)?not\s+found\s*$", re.I),
+    re.compile(r"^\s*未找到\s*$", re.I),
+    re.compile(r"没有找到站点", re.I),
+)
+
+PLACEHOLDER_TITLE_MARKERS = (
+    "welcome to nginx",
+    "welcome to openresty",
+    "welcome to tengine",
+    "welcome to centos",
+    "apache http server test page",
+    "test page for the nginx http",
+    "apache2 ubuntu default page",
+    "iis windows server",
+)
+
+GENERIC_REDIRECT_TITLES = frozenset(
+    {
+        "301 moved permanently",
+        "302 found",
+        "302 moved temporarily",
+        "303 see other",
+        "307 temporary redirect",
+        "308 permanent redirect",
+    }
+)
+
+GENERIC_LOADING_TITLES = frozenset(
+    {
+        "loading",
+        "loading...",
+        "please wait",
+        "please wait...",
+        "redirecting",
+        "redirecting...",
+        "加载中",
+        "加载中...",
+        "页面加载中",
+        "正在加载",
+        "跳转中",
+    }
+)
+
+SPA_TECH_MARKERS = (
+    "vue",
+    "react",
+    "angular",
+    "next.js",
+    "nextjs",
+    "nuxt",
+    "svelte",
+    "webpack",
+    "vite",
+)
+
+RESTRICTED_STATUS = {401, 403}
+TRANSIENT_STATUS = {408, 418, 425, 429, 500, 501, 502, 503, 504}
+NOT_FOUND_STATUS = {404, 410}
+PROTOCOL_ERROR_STATUS = {400, 405, 411, 413, 414, 415, 421}
+
+QUALITY_LABELS = {
+    "active": "可测",
+    "restricted": "需认证",
+    "spa_shell": "前端壳",
+    "transient_block": "暂时失败",
+    "soft_404": "软404",
+    "placeholder": "占位页",
+    "redirect_alias": "跳转别名",
+    "protocol_error": "协议错误",
+    "waf": "拦截页",
+    "catchall": "泛响应",
+    "evidence_only": "仅证据",
+}
+
 
 def _status(row: dict[str, Any]) -> int | None:
     raw = row.get("status_code") or row.get("status-code") or row.get("status")
@@ -43,6 +128,19 @@ def _len(row: dict[str, Any]) -> int | None:
         return int(raw)
     except (TypeError, ValueError):
         return None
+
+
+def _title(row: dict[str, Any]) -> str:
+    return str(row.get("title") or "").strip()
+
+
+def _techs(row: dict[str, Any]) -> list[str]:
+    techs = row.get("tech") or row.get("technologies") or []
+    if isinstance(techs, str):
+        return [x.strip() for x in techs.split(",") if x.strip()]
+    if isinstance(techs, list):
+        return [str(x) for x in techs]
+    return []
 
 
 def body_fingerprint(row: dict[str, Any]) -> str:
@@ -74,6 +172,89 @@ def is_waf_or_block(row: dict[str, Any]) -> bool:
     return False
 
 
+def looks_like_soft_404_title(title: str) -> bool:
+    text = (title or "").strip()
+    if not text:
+        return False
+    return any(p.search(text) for p in SOFT_404_TITLE_PATTERNS)
+
+
+def looks_like_placeholder_title(title: str) -> bool:
+    text = (title or "").strip().lower()
+    if not text:
+        return False
+    return any(marker in text for marker in PLACEHOLDER_TITLE_MARKERS)
+
+
+def looks_like_redirect_alias_title(title: str) -> bool:
+    return (title or "").strip().lower() in GENERIC_REDIRECT_TITLES
+
+
+def looks_like_spa_shell(row: dict[str, Any]) -> bool:
+    title = _title(row).lower()
+    tech_s = ",".join(_techs(row)).lower()
+    spa_tech = any(marker in tech_s for marker in SPA_TECH_MARKERS)
+    if not spa_tech:
+        return False
+    if not title or title in GENERIC_LOADING_TITLES:
+        return True
+    return False
+
+
+def classify_quality(row: dict[str, Any]) -> dict[str, Any]:
+    """给单条探测结果打质量层。原始证据保留，主表默认只展示可见状态。"""
+    status = _status(row)
+    title = _title(row)
+    bucket = str(row.get("bucket") or "")
+
+    def result(state: str, reason: str) -> dict[str, Any]:
+        visible = state in VISIBLE_QUALITY_STATES
+        return {
+            "quality_state": state,
+            "quality_reason": reason,
+            "quality_label": QUALITY_LABELS.get(state, state),
+            "display_eligible": visible,
+            "quality_version": QUALITY_VERSION,
+        }
+
+    if row.get("failed") or not status:
+        return result("evidence_only", "probe_failed_or_no_status")
+    if bucket == "waf" or is_waf_or_block(row):
+        return result("waf", "waf_or_block_page")
+    if bucket == "catchall" or row.get("catchall"):
+        return result("catchall", "catchall_response")
+    if status in RESTRICTED_STATUS:
+        return result("restricted", f"status_{status}")
+    if status in TRANSIENT_STATUS:
+        return result("transient_block", f"status_{status}")
+    if status in NOT_FOUND_STATUS:
+        return result("soft_404", f"status_{status}")
+    if status in PROTOCOL_ERROR_STATUS:
+        return result("protocol_error", f"status_{status}")
+    if status in (204, 205):
+        return result("placeholder", "empty_http_response")
+    if looks_like_soft_404_title(title):
+        return result("soft_404", "soft_404_title")
+    if looks_like_placeholder_title(title):
+        return result("placeholder", "placeholder_title")
+    if looks_like_redirect_alias_title(title):
+        return result("redirect_alias", "generic_redirect_title")
+    if looks_like_spa_shell(row):
+        return result("spa_shell", "spa_shell_low_title")
+    return result("active", "informative_response")
+
+
+def apply_quality(row: dict[str, Any]) -> dict[str, Any]:
+    row.update(classify_quality(row))
+    return row
+
+
+def is_display_eligible(row: dict[str, Any]) -> bool:
+    if "display_eligible" in row and row.get("quality_state"):
+        return bool(row.get("display_eligible"))
+    return bool(classify_quality(row).get("display_eligible"))
+
+
 def is_confirmed_live(row: dict[str, Any]) -> bool:
     if row.get("failed"):
         return False
@@ -84,6 +265,11 @@ def is_confirmed_live(row: dict[str, Any]) -> bool:
         return False
     # 404/410 有响应但不算有效业务存活
     if status in (404, 410):
+        return False
+    title = _title(row)
+    if looks_like_soft_404_title(title) or looks_like_placeholder_title(title):
+        return False
+    if looks_like_redirect_alias_title(title):
         return False
     return 100 <= status < 500
 
@@ -160,4 +346,5 @@ def mark_catchall(rows: list[dict[str, Any]], min_share: float = 0.45) -> list[d
                 r["reasons"] = reasons
                 r["confidence"] = "candidate"
                 r["live"] = False
+                apply_quality(r)
     return rows

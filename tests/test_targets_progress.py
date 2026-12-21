@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -15,7 +16,7 @@ sys.path.insert(0, str(ROOT / "step8_auto"))
 
 from common.bins import candidate_names, which_tool  # noqa: E402
 from common.progress import STAGE_LABEL, build_progress  # noqa: E402
-from common.runtime import require_safe_bind  # noqa: E402
+from common.runtime import atomic_write_json, read_text, require_safe_bind  # noqa: E402
 from common.snapshot import run_target_key, write_snapshot_and_diff  # noqa: E402
 from targets_store import parse_target_input, target_key  # noqa: E402
 
@@ -98,6 +99,39 @@ class BinLookupTests(unittest.TestCase):
             found = which_tool("dnsx", d)
             self.assertIsNotNone(found)
             self.assertTrue(found.name.startswith("dnsx"))
+
+
+class AtomicWriteTests(unittest.TestCase):
+    def test_concurrent_readers_do_not_block_replace(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "pipeline_state.json"
+            atomic_write_json(path, {"status": "queued"})
+            stop = threading.Event()
+            errors: list[str] = []
+
+            def reader() -> None:
+                while not stop.is_set():
+                    try:
+                        if path.exists():
+                            read_text(path)
+                    except Exception as exc:  # noqa: BLE001
+                        errors.append(str(exc))
+
+            threads = [threading.Thread(target=reader, daemon=True) for _ in range(4)]
+            for t in threads:
+                t.start()
+            try:
+                for i in range(30):
+                    atomic_write_json(path, {"status": "running", "i": i})
+            finally:
+                stop.set()
+                for t in threads:
+                    t.join(timeout=1)
+            data = json.loads(read_text(path))
+            self.assertEqual(data["status"], "running")
+            self.assertEqual(data["i"], 29)
+            leftovers = list(Path(tmp).glob("*.tmp"))
+            self.assertEqual(leftovers, [])
 
 
 class BindSafetyTests(unittest.TestCase):

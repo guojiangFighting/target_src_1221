@@ -462,6 +462,8 @@ textarea:focus {
 .badge.admin { color: #c4b5fd; border-color: rgba(167, 139, 250, 0.35); }
 .badge.unprobed { color: #94a3b8; border-color: rgba(148, 163, 184, 0.35); }
 .badge.no_http { color: #cbd5e1; border-color: rgba(148, 163, 184, 0.28); }
+.badge.quality { color: #cbd5e1; border-color: rgba(148, 163, 184, 0.28); font-weight: 500; }
+.data tbody tr.noise { opacity: 0.62; }
 .table-count {
   margin: 0;
   padding: var(--space-md) var(--space-lg);

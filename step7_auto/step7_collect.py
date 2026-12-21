@@ -33,8 +33,10 @@ BUILTIN_FINGER = ROOT / "finger_builtin.json"
 
 from common.bins import which_tool  # noqa: E402
 from common.http_classify import (  # noqa: E402
+    apply_quality,
     classify_bucket,
     is_confirmed_live,
+    is_display_eligible,
     is_waf_or_block,
     mark_catchall,
 )
@@ -242,7 +244,7 @@ def classify_row(row: dict[str, Any]) -> dict[str, Any]:
     }
     bucket, reasons, confidence = classify_bucket(packed)
     live = is_confirmed_live(packed)
-    return {
+    out = {
         "url": url,
         "status_code": status,
         "title": title,
@@ -260,6 +262,7 @@ def classify_row(row: dict[str, Any]) -> dict[str, Any]:
         "favicon": favicon_of(row),
         "gap_fill": None,
     }
+    return apply_quality(out)
 
 
 def load_finger_rules(extra: Path | None = None) -> list[dict[str, Any]]:
@@ -504,6 +507,8 @@ def gap_fill_unknown(
         re_c = classify_row(fake)
         r["bucket"] = re_c["bucket"] if re_c["bucket"] != "unknown_tech" else "fingerprinted"
         r["reasons"] = list(r.get("reasons") or []) + [f"gap_fill:{meta['engine']}"]
+        r["live"] = re_c["live"]
+        apply_quality(r)
         details.append({"url": r["url"], "cms": cms_list, "bucket": r["bucket"]})
         print(f"  [gap] {r['url']} → {cms_list}", flush=True)
 
@@ -612,6 +617,7 @@ def write_buckets(outdir: Path, classified: list[dict[str, Any]]) -> dict[str, i
     for name, urls in by.items():
         (bdir / f"{name}.txt").write_text("\n".join(urls) + ("\n" if urls else ""), encoding="utf-8")
     live = [r["url"] for r in classified if r.get("live")]
+    display = [r["url"] for r in classified if is_display_eligible(r)]
     candidates = [
         r["url"]
         for r in classified
@@ -620,6 +626,7 @@ def write_buckets(outdir: Path, classified: list[dict[str, Any]]) -> dict[str, i
     https_live = [u for u in live if str(u).startswith("https://")]
     http_live = [u for u in live if str(u).startswith("http://")]
     (outdir / "live_urls.txt").write_text("\n".join(live) + ("\n" if live else ""), encoding="utf-8")
+    (outdir / "display_urls.txt").write_text("\n".join(display) + ("\n" if display else ""), encoding="utf-8")
     (outdir / "candidate_urls.txt").write_text(
         "\n".join(candidates) + ("\n" if candidates else ""), encoding="utf-8"
     )
@@ -715,6 +722,7 @@ def main() -> int:
             by_url[key] = r
     classified = list(by_url.values()) if by_url else classified
     classified = mark_catchall(classified)
+    classified = [apply_quality(r) for r in classified]
 
     gap_meta: dict[str, Any] = {"enabled": False}
     if args.ehole_gap:
@@ -740,21 +748,28 @@ def main() -> int:
             fav_groups = favicon_group(classified, outdir / "favicon_groups.json")
 
     confirmed = [r for r in classified if r.get("live")]
+    display_n = sum(1 for r in classified if is_display_eligible(r))
     https_live = sum(1 for r in confirmed if str(r.get("url") or "").startswith("https://"))
     http_live = sum(1 for r in confirmed if str(r.get("url") or "").startswith("http://"))
     waf_n = sum(1 for r in classified if r.get("bucket") == "waf")
     catch_n = sum(1 for r in classified if r.get("bucket") == "catchall")
     cand_n = sum(1 for r in classified if r.get("confidence") == "candidate")
+    quality_counts: dict[str, int] = {}
+    for r in classified:
+        qs = str(r.get("quality_state") or "active")
+        quality_counts[qs] = quality_counts.get(qs, 0) + 1
     httpx_rows = _httpx_row_count(outdir / "httpx.jsonl")
     summary = {
         "step": "7",
         "status": "ok",
-        "strategy": "httpx dual-scheme → WAF/catchall filter → classify confirmed/candidate",
+        "strategy": "httpx dual-scheme → WAF/catchall filter → classify → site quality",
         "targets_in": len(targets),
         "urls_probed": len(urls),
         "httpx_rows": httpx_rows,
         "classified": len(classified),
         "live": len(confirmed),
+        "display_eligible": display_n,
+        "quality_counts": quality_counts,
         "https_live": https_live,
         "http_live": http_live,
         "waf": waf_n,
@@ -766,7 +781,8 @@ def main() -> int:
         "rate_limit": args.rate_limit,
         "notes": [
             "指纹主干只用 httpx -tech-detect",
-            "WAF/409/Cloudflare 拦截页与 404 不算 confirmed live",
+            "WAF/409/Cloudflare 拦截页、404、软404标题和默认欢迎页不算 confirmed live",
+            "主表默认只展示 display_eligible：active / restricted / spa_shell / transient_block",
             "主机名关键词只产生 admin_candidate / login_candidate",
             "EHole/内置规则仅对 unknown_tech 桶补扫（--ehole-gap）",
         ],
@@ -775,6 +791,7 @@ def main() -> int:
             "httpx": str(outdir / "httpx.jsonl"),
             "classify": str(outdir / "classify.json"),
             "live_urls": str(outdir / "live_urls.txt"),
+            "display_urls": str(outdir / "display_urls.txt"),
             "https_live": str(outdir / "https_live.txt"),
             "http_live": str(outdir / "http_live.txt"),
             "buckets": str(outdir / "buckets"),
@@ -801,6 +818,7 @@ def main() -> int:
         json.dumps(
             {
                 "live": summary["live"],
+                "display_eligible": display_n,
                 "https_live": https_live,
                 "http_live": http_live,
                 "classified": len(classified),

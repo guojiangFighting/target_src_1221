@@ -26,7 +26,7 @@ from typing import Any, Callable
 ROOT = Path(__file__).resolve().parent
 WORKSPACE = ROOT.parent
 PY = sys.executable
-PIPELINE_VERSION = "8.3.0"
+PIPELINE_VERSION = "8.3.1"
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 if str(WORKSPACE) not in sys.path:
@@ -950,7 +950,9 @@ class Pipeline:
                 self.state["asset_diff"] = {
                     "score": diff.get("score"),
                     "hosts_added": (diff.get("hosts") or {}).get("added_count"),
-                    "live_added": (diff.get("live_urls") or {}).get("added_count"),
+                    "live_added": (diff.get("display_urls") or {}).get("added_count")
+                    or (diff.get("live_urls") or {}).get("added_count"),
+                    "display_added": (diff.get("display_urls") or {}).get("added_count"),
                 }
             except Exception as exc:  # noqa: BLE001
                 self.log(f"[snapshot] skip: {exc}")

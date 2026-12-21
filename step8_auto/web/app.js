@@ -6,6 +6,7 @@ const state = {
   runs: [],
   inv: null,
   bucket: "",
+  showNoise: false,
   selected: -1,
   logOffset: 0,
   poll: null,
@@ -15,7 +16,7 @@ const state = {
 };
 
 const TITLES = {
-  assets: ["资产库存", "先看库存，再看相对上次收集的增量"],
+  assets: ["资产库存", "默认只看可测站点，噪声页可手动展开"],
   scans: ["扫描任务", "进度按收集阶段描述，不展示内部步骤编号"],
   new: ["添加目标", "公司全称或根域即可开始尽量全的初步收集"],
 };
@@ -85,13 +86,18 @@ function setView(name) {
   $("pageDesc").textContent = d;
 }
 
+function isNoiseAsset(a) {
+  return a?.kind === "web" && a?.display_eligible === false;
+}
+
 function filteredAssets() {
   const assets = state.inv?.assets || [];
   const q = ($("q").value || "").trim().toLowerCase();
   return assets.filter((a) => {
     if (state.bucket && (a.bucket || "unprobed") !== state.bucket) return false;
+    if (!state.bucket && !state.showNoise && isNoiseAsset(a)) return false;
     if (!q) return true;
-    const blob = [a.host, a.url, a.title, a.bucket, ...(a.tech || [])].join(" ").toLowerCase();
+    const blob = [a.host, a.url, a.title, a.bucket, a.quality_label, ...(a.tech || [])].join(" ").toLowerCase();
     return blob.includes(q);
   });
 }
@@ -114,7 +120,10 @@ function renderKpis() {
     ["表内资产", c.hosts_inventory ?? (state.inv?.assets || []).length ?? "—"],
     ["已探测", c.probed ?? c.classified ?? "—"],
     ["确认存活", c.confirmed_live ?? c.live_urls ?? "—"],
+    ["可测站点", c.display_eligible ?? "—"],
+    ["隐藏噪声", c.hidden_noise ?? "—"],
     ["新增主机", inc.hosts?.added_count ?? "—"],
+    ["新增可测", inc.display_added_count ?? inc.display_urls?.added_count ?? "—"],
     ["IP", ip.ips_total ?? "—"],
   ];
   $("kpiRow").innerHTML = items
@@ -134,17 +143,18 @@ function renderIncrement() {
   const prev = inc.prev_run;
   $("incrementHint").textContent = prev ? `对比 ${prev}` : "首次收集";
   if (!prev) {
-    body.innerHTML = `<p class="muted">这是该目标的首次收集，暂无对比基线。下次每日任务会列出新增主机、链接和存活站点。</p>`;
+    body.innerHTML = `<p class="muted">这是该目标的首次收集，暂无对比基线。下次任务会列出新增主机、链接和可测站点。</p>`;
     return;
   }
-  const block = (title, key) => {
+  const block = (title, key, addedOverride) => {
     const row = inc[key] || {};
-    const added = row.added || [];
-    const removed = row.removed || [];
+    const added = addedOverride || row.added || [];
+    const addedCount = addedOverride ? addedOverride.length : (row.added_count || 0);
     const sample = added.slice(0, 12).map((x) => `<li>${esc(x)}</li>`).join("") || "<li>无新增</li>";
-    return `<div class="inc-col"><h3>${esc(title)} +${row.added_count || 0} / -${row.removed_count || 0}</h3><ul>${sample}</ul></div>`;
+    return `<div class="inc-col"><h3>${esc(title)} +${addedCount} / -${row.removed_count || 0}</h3><ul>${sample}</ul></div>`;
   };
-  body.innerHTML = `<div class="inc-grid">${block("主机", "hosts")}${block("链接", "urls")}${block("存活站点", "live_urls")}</div>`;
+  const displayAdded = inc.display_added || inc.display_urls?.added || [];
+  body.innerHTML = `<div class="inc-grid">${block("主机", "hosts")}${block("链接", "urls")}${block("可测站点", "display_urls", displayAdded)}</div>`;
 }
 
 function renderChips() {
@@ -154,19 +164,25 @@ function renderChips() {
     if (b[0] === "unprobed" || b[0] === "no_http") return -1;
     return b[1] - a[1];
   });
-  const total = (state.inv?.assets || []).length;
-  const chips = [["", "全部", total]].concat(
+  const visible = (state.inv?.assets || []).filter((a) => state.showNoise || !isNoiseAsset(a)).length;
+  const noise = state.inv?.counts?.hidden_noise || 0;
+  const chips = [["", state.showNoise ? "全部" : "可测", visible]].concat(
     entries.map(([k, n]) => [k, k === "unprobed" ? "未探测" : k === "no_http" ? "无响应" : k, n]),
   );
+  const noiseChip = `<button type="button" class="chip ${state.showNoise ? "on" : ""}" data-noise="1" aria-pressed="${state.showNoise}">含噪声 · ${noise}</button>`;
   $("bucketChips").innerHTML = chips
     .map(
       ([k, label, n]) =>
-        `<button type="button" class="chip ${state.bucket === k ? "on" : ""}" data-b="${esc(k)}" aria-pressed="${state.bucket === k}">${esc(label)} · ${n}</button>`,
+        `<button type="button" class="chip ${(!state.bucket && !state.showNoise && k === "") || state.bucket === k ? "on" : ""}" data-b="${esc(k)}" aria-pressed="${state.bucket === k}">${esc(label)} · ${n}</button>`,
     )
-    .join("");
+    .join("") + noiseChip;
   $("bucketChips").querySelectorAll(".chip").forEach((btn) => {
     btn.onclick = () => {
-      state.bucket = btn.dataset.b;
+      if (btn.dataset.noise) {
+        state.showNoise = !state.showNoise;
+      } else {
+        state.bucket = btn.dataset.b;
+      }
       state.selected = -1;
       renderChips();
       renderTable();
@@ -183,7 +199,7 @@ function renderTable() {
   if (countEl) {
     countEl.hidden = !all;
     countEl.textContent = all
-      ? `表内 ${rows.length} / ${all} 行 · 已探测 ${state.inv?.counts?.probed ?? "—"}`
+      ? `表内 ${rows.length} / ${all} 行 · 可测 ${state.inv?.counts?.display_eligible ?? "—"} · 已探测 ${state.inv?.counts?.probed ?? "—"}`
       : "";
   }
   if (!rows.length) {
@@ -197,10 +213,11 @@ function renderTable() {
       const st = a.status ?? "—";
       const bucket = a.bucket || "unprobed";
       const bucketLabel = bucket === "unprobed" ? "未探测" : bucket === "no_http" ? "无响应" : bucket;
-      return `<tr class="${i === state.selected ? "sel" : ""}" data-i="${i}" tabindex="0" role="button" aria-selected="${i === state.selected}">
+      const noise = isNoiseAsset(a) ? " noise" : "";
+      return `<tr class="${i === state.selected ? "sel" : ""}${noise}" data-i="${i}" tabindex="0" role="button" aria-selected="${i === state.selected}">
         <td class="host" title="${esc(a.url || main)}">${esc(main)}</td>
         <td><span class="http ${statusClass(a.status)}" title="HTTP ${esc(st)}">${esc(st)}</span></td>
-        <td><span class="badge ${esc(bucket)}">${esc(bucketLabel)}</span></td>
+        <td><span class="badge ${esc(bucket)}">${esc(bucketLabel)}</span> <span class="badge quality">${esc(a.quality_label || a.quality_state || "—")}</span></td>
         <td class="cell-clip" title="${esc(a.title)}">${esc(a.title || "—")}</td>
         <td class="cell-clip" title="${esc(tech)}">${esc(tech)}</td>
       </tr>`;
@@ -241,6 +258,8 @@ function renderDrawer(a) {
       <b>Bucket</b><span class="badge ${esc(a.bucket)}">${esc(a.bucket || "—")}</span>
       <b>Confidence</b><span>${esc(a.confidence || "—")}</span>
       <b>Live</b><span>${a.live ? "confirmed" : "no"}</span>
+      <b>质量</b><span>${esc(a.quality_label || a.quality_state || "—")}</span>
+      <b>主表</b><span>${a.display_eligible === false ? "隐藏噪声" : "展示"}</span>
       <b>Title</b><span>${esc(a.title || "—")}</span>
       <b>Server</b><span>${esc(a.webserver || "—")}</span>
       <b>Tech</b><span>${esc((a.tech || []).join(", ") || "—")}</span>
@@ -315,7 +334,7 @@ function renderTargets() {
     .map((t) => {
       const inc = t.last_increment || {};
       const incText =
-        inc.hosts_added == null ? "尚无增量对比" : `上次新增主机 ${inc.hosts_added} · 存活 ${inc.live_added ?? 0}`;
+        inc.hosts_added == null ? "尚无增量对比" : `上次新增主机 ${inc.hosts_added} · 可测 ${inc.live_added ?? 0}`;
       return `<div class="target-row">
         <div>
           <b>${esc(t.name)}</b>
