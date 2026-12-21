@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>步骤4–5 目标冻结与测绘限额手册</title>
+<style>
+body{font:15px/1.55 "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;margin:0;background:#f6f5f2;color:#1c1b19}
+main{max-width:1080px;margin:0 auto;padding:28px 18px 72px}
+h1{font-size:24px;margin:0 0 8px} h2{font-size:18px;margin:28px 0 10px} h3{font-size:15px;margin:18px 0 8px}
+.muted{color:#5e5a54} .card{background:#fff;border:1px solid #e4e0d8;border-radius:12px;padding:14px 16px;margin:12px 0}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e4e0d8;font-size:13px;margin:8px 0 16px}
+th,td{padding:7px 8px;border-top:1px solid #e4e0d8;vertical-align:top;text-align:left}
+th{color:#5e5a54;font-weight:600} code{background:#f0eee8;padding:1px 5px;border-radius:4px;font-size:12px}
+.tag{display:inline-block;background:#ebe7df;border-radius:4px;padding:1px 6px;margin:0 4px 4px 0;font-size:12px}
+ul.compact li{margin:4px 0} .ok{color:#1a6b3a} .no{color:#8a3b2a}
+pre{background:#1c1b19;color:#f0eee8;padding:12px 14px;border-radius:10px;overflow:auto;font-size:12px;line-height:1.45}
+</style>
+</head>
+<body>
+<main>
+<h1>步骤 4–5：目标冻结 + 测绘限额优化手册</h1>
+<p class="muted">高星仓借鉴：uncover / AsamF / ThunderSearch / xl-search / fine / Deadpool / fofa_viewer / koko-moni / fofaEX 等。完整 Markdown：<code>step45_auto/QUOTA_PLAYBOOK.md</code></p>
+
+<div class="card">
+<p><strong class="ok">硬约束：</strong>本阶段目标信息<strong>只从测绘平台</strong>（FOFA / Hunter / Quake / ZoomEye / DayDayMap / Shodan / Censys…）的 API 或控制台导出获取。</p>
+<p>组织名、根域可来自前序或 tlsx——<strong>只用于拼查询式</strong>。crt.sh / tlsx / 子域工具 / 端口扫描<strong>不</strong>写入本阶段测绘主产出。</p>
+<p><strong>无银弹：</strong>开源侧是「少打 + 均摊 + 限速 + 账本 + 能导入就不实时打」，不是破解平台限额。</p>
+</div>
+
+<h2>1. 阶段目标（冻结）</h2>
+<table>
+<thead><tr><th>步骤</th><th>目标</th><th>测绘做法</th><th>只从平台落盘的字段</th></tr></thead>
+<tbody>
+<tr>
+  <td><strong>4 证书组织名回捞</strong></td>
+  <td>捞回「证书上才出现」的资产网</td>
+  <td><code>domain</code> ∪ <code>cert="组织名"</code>（按引擎方言）</td>
+  <td>host / ip / port / cert* / engine / query</td>
+</tr>
+<tr>
+  <td><strong>5 测绘数据面</strong></td>
+  <td>补非 Web 端口、标题、证书面、IP</td>
+  <td>同上查询结果面；多引擎并集</td>
+  <td>ip / port / title / banner / cert_cn / protocol</td>
+</tr>
+</tbody>
+</table>
+<p>默认查询：每个根域 <code>Q_domain</code>；每个组织名 <code>Q_cert</code>。超大集团按子公司切开。DayDayMap：标准 <code>cert=</code> 可用；会员字段不当默认。</p>
+
+<h2>2. 限额优化全表</h2>
+
+<h3>A. 账号与额度</h3>
+<table>
+<thead><tr><th>ID</th><th>策略</th><th>做法</th><th>借鉴</th><th>本仓库</th></tr></thead>
+<tbody>
+<tr><td><code>A1</code></td><td>多 Key 池</td><td>同引擎多 key，随机/轮询</td><td>uncover</td><td>默认 env / provider-config</td></tr>
+<tr><td><code>A2</code></td><td>查余额选 Key</td><td>info/积分后跳过空账</td><td>AsamF, ThunderSearch, xl-search, fine, AutoHunter</td><td>可选增强</td></tr>
+<tr><td><code>A3</code></td><td>加权 + 冷却</td><td>按剩余分加权；429 进冷却</td><td>xl-search</td><td>账号池≥3 升级</td></tr>
+<tr><td><code>A4</code></td><td>会员档截断</td><td>按档位硬顶 page_size</td><td>AsamF</td><td>引擎档位配置表</td></tr>
+</tbody>
+</table>
+
+<h3>B. 速率与稳定</h3>
+<table>
+<thead><tr><th>ID</th><th>策略</th><th>做法</th><th>借鉴</th><th>本仓库</th></tr></thead>
+<tbody>
+<tr><td><code>B1</code></td><td>分引擎限速</td><td>独立 QPS / token bucket</td><td>uncover</td><td>必开（防 DDM 2004）</td></tr>
+<tr><td><code>B2</code></td><td>重试退避</td><td>429/5xx 退避；额度错换 key</td><td>uncover, GoFOFA</td><td>必开</td></tr>
+<tr><td><code>B3</code></td><td>并发上限</td><td>引擎内偏串行</td><td>uncover</td><td>默认串行查询式</td></tr>
+</tbody>
+</table>
+
+<h3>C. 查询面控量（最省积分）</h3>
+<table>
+<thead><tr><th>ID</th><th>策略</th><th>做法</th><th>借鉴</th><th>本仓库</th></tr></thead>
+<tbody>
+<tr><td><code>C1</code></td><td>小 limit / 分页</td><td>默认一页或 N 条，显式加深</td><td>uncover, fofa_viewer, Glass, AsamF</td><td>默认小 limit</td></tr>
+<tr><td><code>C2</code></td><td>查询账本去重</td><td>同引擎+语法不重打</td><td>平台型设计 / 打新流水线</td><td>必做 queries 账本</td></tr>
+<tr><td><code>C3</code></td><td>与步骤3分工</td><td>已打过的纯 domain 降权/跳过</td><td>冗余文档</td><td>本步优先 cert/组织名</td></tr>
+<tr><td><code>C4</code></td><td>大查询拆小</td><td>按子公司/品牌切开</td><td>方法论</td><td>结果爆炸时强制</td></tr>
+<tr><td><code>C5</code></td><td>语法降级</td><td>会员字段不当默认</td><td>DayDayMap 实测</td><td>标准语法优先</td></tr>
+</tbody>
+</table>
+
+<h3>D. 时间维与旁路</h3>
+<table>
+<thead><tr><th>ID</th><th>策略</th><th>做法</th><th>借鉴</th><th>本仓库</th></tr></thead>
+<tbody>
+<tr><td><code>D1</code></td><td>定时摊额度</td><td>cron 增量，不一次扫满</td><td>koko-moni, Deadpool, AutoHunter</td><td>外层调度</td></tr>
+<tr><td><code>D2</code></td><td>导出导入</td><td>控制台 CSV → 工具导入</td><td>fofaEX, fine, Space_view, Deadpool</td><td>仍算测绘数据；待补 --import</td></tr>
+<tr><td><code>D3</code></td><td>多引擎并集</td><td>不同平台数据面合并；<span class="no">禁止叠客户端同 key</span></td><td>uncover 单出口</td><td><strong>1× uncover</strong></td></tr>
+</tbody>
+</table>
+
+<h2>3. 推荐落地栈</h2>
+<pre>roots[] + orgs[]（orgs 仅拼查询）
+        │
+        ▼
+ 方言查询式 ──► 账本去重（C2/C3）
+        │
+   ┌────┴────┐
+有 key: 1×uncover     省额度: 平台 CSV 导入(D2)
+ (A1+B1+B2+C1)              │
+   └────┬────┘──────────────┘
+        ▼
+ 仅测绘字段 → uncover.jsonl / ip_ports / hosts</pre>
+
+<p>
+<span class="tag">mapping_B = uncover</span>
+<span class="tag">不堆 AsamF/InfoSearchAll</span>
+<span class="tag">多 key 借鉴 uncover/xl-search</span>
+<span class="tag">余额借鉴 AsamF/ThunderSearch</span>
+<span class="tag">导入借鉴 fofaEX/fine</span>
+<span class="tag">定时借鉴 koko-moni</span>
+</p>
+
+<h2>4. 默认省额度参数</h2>
+<ul class="compact">
+<li>只开持有 key 的引擎子集，不默认全开。</li>
+<li><code>Q_cert</code> 优先于与步骤3重复的纯 <code>Q_domain</code>。</li>
+<li>首轮小 limit；触顶再加深。</li>
+<li><code>(engine, query)</code> 命中跳过；2003 降级语法；2004/429 冷却换 key。</li>
+<li>产出行必须 <code>source=mapping_engine</code>。</li>
+</ul>
+
+<div class="card">
+<strong>一句话：</strong>步骤 4–5 = 只用测绘平台，用 domain∪cert 捞组织名网与 IP:端口/标题/证书面；限额 = 少打、均摊、限速、账本、能导入就不实时打；主干只留 uncover，把高星仓的多 key/余额/导入/定时吸收为能力，不整仓叠客户端。
+</div>
+</main>
+</body>
+</html>

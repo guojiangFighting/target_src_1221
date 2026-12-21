@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>步骤3b URL/JS 验证（100开源）</title>
+<style>
+body{font:14px/1.5 Segoe UI,PingFang SC,sans-serif;margin:0;background:#f6f5f2;color:#1c1b19}
+main{max-width:1100px;margin:0 auto;padding:24px 16px 64px}
+.card{background:#fff;border:1px solid #e4e0d8;border-radius:12px;padding:14px 16px;margin:12px 0}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e4e0d8;font-size:13px}
+th,td{padding:6px 8px;border-top:1px solid #e4e0d8;text-align:left;vertical-align:top}
+th{color:#5e5a54} .ok{color:#1a6b3a} .no{color:#8a3b2a} code{background:#f0eee8;padding:1px 4px;border-radius:4px}
+</style>
+</head>
+<body>
+<main>
+<h1>步骤 3b：URL / JS / 页面内发现</h1>
+<div class="card">
+<p><strong class="ok">编号：3b</strong> — 与步骤 3 子域<strong>并行</strong>（不是 5.5）。</p>
+<p>调研：<strong>100</strong> 个 GitHub 开源；星数经<strong>内置浏览器登录态</strong>同域 fetch 回填（100/100）。</p>
+<p>目录：<code>step3b_urljs_auto/catalog_100.json</code> · 思路：<code>IDEAS_FROM_100.md</code></p>
+</div>
+
+<h2>主干选型（从 100 仓冻结）</h2>
+<table>
+<thead><tr><th>角色</th><th>主干</th><th>避免</th></tr></thead>
+<tbody>
+<tr><td>hist_url</td><td>gau（稀疏 ∪ CDX）</td><td>gau+waymore+urlfinder 全开</td></tr>
+<tr><td>alive</td><td>httpx → 爬虫种子</td><td>未探活全量爬</td></tr>
+<tr><td>crawl</td><td>katana -jc -iqp -aff -pc depth=3</td><td>多爬虫叠满</td></tr>
+<tr><td>js_parse</td><td>jsluice 可选</td><td>与 LinkFinder 默认双开</td></tr>
+<tr><td>url_util</td><td>内置 canonicalize（对齐 uro/urless）</td><td>—</td></tr>
+<tr><td>fuzz</td><td>默认关</td><td>本步不当目录爆破</td></tr>
+</tbody>
+</table>
+
+<h2>优秀思路采纳</h2>
+<table>
+<thead><tr><th>来源</th><th>思路</th><th>落地</th></tr></thead>
+<tbody>
+<tr><td>reconftw (~8.4k)</td><td>活站→被动∪katana→去噪</td><td>hist→httpx→katana + canonicalize</td></tr>
+<tr><td>katana (~18k)</td><td>-jc / depth3 / iqp·aff·pc</td><td>默认开启</td></tr>
+<tr><td>gau (~5.2k)</td><td>多源被动 + 兜底</td><td>retries；稀疏 CDX；禁 --fp</td></tr>
+<tr><td>httpx (~10.7k)</td><td>探活作种子</td><td>--live / 自动 httpx / hist 扩种子</td></tr>
+<tr><td>uro / urless</td><td>去追踪参数去重</td><td>内置 TRACKING_PARAMS</td></tr>
+<tr><td>jsluice / JSFinder</td><td>JS 抽链与主机回灌</td><td>--jsluice；hosts_from_urljs.txt</td></tr>
+</tbody>
+</table>
+
+<h2>探针验证（huolala.cn）</h2>
+<div class="card">
+<p class="ok"><strong>通过</strong> — 优化流水线实跑：</p>
+<ul>
+<li><strong>9604</strong> URLs / <strong>145</strong> hosts（<code>out_verify/demo_opt</code>）</li>
+<li>对照旧逻辑（仅根域 d2）：4698 URLs / 106 hosts</li>
+<li>对照早期 demo_p0：120 URLs / 22 hosts</li>
+</ul>
+<pre>python step3b_urljs_auto/step3b_collect.py -d huolala.cn -o out_verify/run
+python step3b_urljs_auto/verify_step3b.py</pre>
+</div>
+
+<p>自动化：<code>step3b_collect.py</code> · 设计：<code>DESIGN.md</code> · 差距：<code>OPTIMIZE_FROM_OSS.md</code></p>
+</main>
+</body>
+</html>

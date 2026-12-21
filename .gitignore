@@ -9,8 +9,38 @@ venv/
 .icp_rate_state.json
 step12_auto/.icp_rate_state.json
 *.tmp
+*.bak
+*.log
 
-# OS / editor
+# Downloaded binaries / local toolchains
+**/bin/
+**/_dl/
+*.exe
+*.dll
+*.zip
+*.7z
+
+# Collection outputs, live runs, screenshots
+**/out*/
+**/runs/
+**/screenshots/
+step3_auto/**/_*.jsonl
+step3_auto/**/_*.txt
+
+# Local Asset Desk state
+step8_auto/queue_state.json
+step8_auto/targets.json
+step8_auto/schedule.json
+
+# Secrets
+step45_auto/**/provider-config*.yaml
+step45_auto/**/*.key
+**/.env
+**/provider-config.yaml
+**/provider-config*.yaml
+
+# Local editor / agent tooling
+.cursor/
 .DS_Store
 Thumbs.db
 .idea/

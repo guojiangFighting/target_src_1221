@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>步骤 3 验证：为何最卷、如何用更全</title>
+<style>
+  :root { color-scheme: light; --bg:#f6f5f2; --paper:#fff; --ink:#1c1b19; --muted:#5e5a54; --line:#e4e0d8; --link:#0b57d0; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.6 "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+  main { max-width:1000px; margin:0 auto; padding:32px 20px 72px; }
+  h1 { font-size:28px; margin:0 0 8px; }
+  h2 { font-size:20px; margin:28px 0 8px; }
+  .lead,.note { color:var(--muted); }
+  .verdict, section { background:var(--paper); border:1px solid var(--line); border-radius:12px; padding:8px 18px 14px; margin:12px 0; }
+  .verdict { border-left:4px solid var(--ink); border-radius:8px; }
+  table { width:100%; border-collapse:collapse; }
+  th,td { text-align:left; padding:8px 10px; border-top:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-size:13px; }
+  code { font-family:Consolas,monospace; background:#f0eee8; padding:1px 5px; border-radius:4px; font-size:0.9em; }
+  a { color:var(--link); }
+</style>
+</head>
+<body>
+<main>
+  <h1>步骤 3：冗余最卷的原因与自动化验证</h1>
+  <p class="lead">对应 <a href="src-asset-step-redundancy.html">多源冗余对比</a> 的步骤 3，以及 <code>step3_auto/</code>。探针：<code>huolala.cn</code>（2026-12-14 本机实跑）。</p>
+
+  <div class="verdict">
+    <h2 style="margin-top:8px">结论</h2>
+    <p>「同类最多、冗余最卷」的主因<strong>不是</strong>简单的被动 vs 主动对立，而是：</p>
+    <ol>
+      <li><strong>被动工具之间抢同一批数据面</strong>（CT、DNS 数据集、搜索引擎、VT…）。subfinder 已经在工具内并查这些源；再叠 amass/OneForAll/assetfinder，等于把同一张表查多遍。</li>
+      <li><strong>被动 vs 主动才是真正正交</strong>：主动用字典/置换打 DNS，能挖出被动源里没有的名字。</li>
+      <li>主动工具内部是<strong>职责切片</strong>（解析引擎 / 泛解析治理 / 置换），不是多源并查，不必并行四个爆破器。</li>
+    </ol>
+    <p>用更全的做法：<strong>1 个被动主干（subfinder）+ 少量互补数据面 + 可选主动补洞</strong>；不要堆五个被动聚合器。</p>
+  </div>
+
+  <section>
+    <h2>实跑证据（huolala.cn）</h2>
+    <table>
+      <thead><tr><th>对照</th><th>Jaccard / 独有</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>内置 crt.sh ↔ subfinder:crtsh</td>
+          <td>Jaccard <strong>1.0</strong>（11∩11）</td>
+          <td>同数据面完全重叠。单独再跑 crt.sh 当「第二个聚合器」无增益；只适合 subfinder 挂了时兜底。</td>
+        </tr>
+        <tr>
+          <td>内置 HackerTarget ↔ subfinder:hackertarget</td>
+          <td>Jaccard <strong>0.98</strong>（50∩51）</td>
+          <td>几乎同一源。证明「多装几个被动工具」不等于新覆盖。</td>
+        </tr>
+        <tr>
+          <td>crt.sh ↔ HackerTarget</td>
+          <td>Jaccard <strong>0.03</strong></td>
+          <td>不同数据面，互补。这才是该并的轴：CT ∪ 主机搜索，而不是两个都叫「子域收集」的聚合器。</td>
+        </tr>
+        <tr>
+          <td>主动小字典 ↔ 全部被动</td>
+          <td>Jaccard <strong>0</strong>；主动独有 <strong>8</strong> 个</td>
+          <td>被动并集之外又解析出 8 个前缀（api/test/dev 一类）。主动是补洞，不是把被动再跑一遍。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="note">合计子域 68；被动约 60；主动独有 8；dnsx 解析应答 67。原始：<code>step3_auto/out_verify_huolala/</code>。</p>
+  </section>
+
+  <section>
+    <h2>与其它开源工具逐一实跑对比（huolala.cn）</h2>
+    <p><strong>此前并没有完成「比别人更全」的对打验证</strong>；现已用 <code>compare_tools.py</code> / <code>recalc_compare.py</code> 逐个跑过，并以 <strong>dnsx 有应答</strong> 为公平口径（raw 条数会被 CT/泛解析噪声刷爆，不能直接比）。</p>
+    <table>
+      <thead><tr><th>工具</th><th>raw</th><th>resolved</th></tr></thead>
+      <tbody>
+        <tr><td>HackerTarget 单源</td><td>51</td><td>33</td></tr>
+        <tr><td>crt.sh 单源</td><td>68</td><td>47</td></tr>
+        <tr><td>amass -passive</td><td>60</td><td>37</td></tr>
+        <tr><td>findomain</td><td>104</td><td>53</td></tr>
+        <tr><td>subfinder 单独</td><td>559</td><td>298</td></tr>
+        <tr><td><strong>step3_passive（我们）</strong></td><td>1015</td><td><strong>496</strong></td></tr>
+        <tr><td>step3_full+active</td><td>563</td><td>296</td></tr>
+        <tr><td>上述 OSS resolved 并集</td><td>—</td><td>347</td></tr>
+      </tbody>
+    </table>
+    <p>结论要说清楚：</p>
+    <ul>
+      <li>对<strong>每一个</strong>对比过的单工具：step3_passive 的 resolved 数都 ≥ 对方（编排合并有效）。</li>
+      <li>但对 OSS <strong>并集</strong>：仍缺一批主机（报告里约 263）；findomain/amass 仍有独有名（如部分 <code>mapi</code>/<code>sso</code>/<code>hestia</code> 等）。所以<strong>不能</strong>宣称「数学上严格更全」。 </li>
+      <li>subfinder 多次运行结果波动大，且大量长脏名会解析到同一内网泛解析 IP（如 <code>192.168.106.243</code>），resolved 高 ≠ 资产质量高。</li>
+      <li>dnsx 不要走 HTTP 代理，否则解析大量失败（已在脚本里对 dnsx 清代理）。</li>
+    </ul>
+    <p class="note">明细：<code>step3_auto/out_compare_recalc/compare_report.json</code></p>
+  </section>
+
+  <section>
+    <h2>自动化落点</h2>
+    <p>目录 <code>step3_auto/</code>：输入步骤 2 的 <code>roots.txt</code>，输出 <code>subdomains.txt</code> + <code>by_source.json</code> + <code>overlap.json</code>。</p>
+    <p><code>python step3_collect.py -f ..\step12_auto\out_huolala\roots.txt -o out --resolve --active</code></p>
+    <p>对打：<code>python compare_tools.py -d huolala.cn -o out_compare</code></p>
+    <p>二进制在 <code>step3_auto/bin/</code>（subfinder / dnsx / findomain / amass）。HTTP 源走 <code>HTTPS_PROXY</code>；dnsx 自动清代理。</p>
+  </section>
+</main>
+</body>
+</html>

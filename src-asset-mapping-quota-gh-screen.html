@@ -1,0 +1,175 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>测绘限额 GitHub 筛选</title>
+<style>body{font:14px/1.5 Segoe UI,PingFang SC,sans-serif;margin:0;background:#f6f5f2}
+main{max-width:1100px;margin:0 auto;padding:24px 16px 64px}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e4e0d8;font-size:13px}
+th,td{padding:6px 8px;border-top:1px solid #e4e0d8;vertical-align:top;text-align:left}
+.card{background:#fff;border:1px solid #e4e0d8;border-radius:10px;padding:12px;margin:12px 0}</style></head>
+<body><main>
+<h1>测绘限额：GitHub 重新筛选（非已有目录）</h1>
+<div class="card"><pre>{
+  "method": "GitHub Search 筛选 + 误匹配清洗 + repos API 直查补关键仓（未使用 catalog_100）",
+  "screened": 112,
+  "dropped_false_positive_n": 0,
+  "readme_sampled": 100,
+  "strategy_hit_counts": {
+    "schedule": 18,
+    "limit_page": 24,
+    "balance_select": 12,
+    "retry": 9,
+    "import_file": 19,
+    "multi_key": 13,
+    "provider_config": 2,
+    "rate_limit": 3
+  },
+  "strategies": [
+    {
+      "id": "multi_key",
+      "name": "多 Key",
+      "count": 13,
+      "repos": [
+        "thinkoaa/Deadpool",
+        "owl234/ARL-Next",
+        "Kento-Sec/AsamF",
+        "StanleyNull/AutoHunter",
+        "cipher387/awesome-ip-search-engines",
+        "ffffffff0x/ones",
+        "akkuman/HunterApi",
+        "BigBodyCobain/Shadowbroker",
+        "censys/nmap-censys",
+        "ifconfig-me/FOFA-Hacking-Queries---API-Key-Hunter",
+        "wenject/xl-search",
+        "RuoJi6/fofa_quake_hunter_mcp",
+        "projectdiscovery/uncover"
+      ]
+    },
+    {
+      "id": "balance_select",
+      "name": "余额/积分选 Key",
+      "count": 12,
+      "repos": [
+        "fasnow/fine",
+        "xzajyjs/ThunderSearch",
+        "Kento-Sec/AsamF",
+        "StanleyNull/AutoHunter",
+        "atdpa4sw0rd/Search-Tools",
+        "H-Limbus/NoMoney",
+        "wx-chevalier/sentinel-scanner",
+        "akkuman/HunterApi",
+        "elementalsouls/Claude-BugHunter",
+        "0x727/Space_view",
+        "xfiftyone/xTools",
+        "onyphe/pyonyphe"
+      ]
+    },
+    {
+      "id": "rate_limit",
+      "name": "客户端限速",
+      "count": 3,
+      "repos": [
+        "BigBodyCobain/Shadowbroker",
+        "wenject/xl-search",
+        "projectdiscovery/uncover"
+      ]
+    },
+    {
+      "id": "retry",
+      "name": "重试/冷却",
+      "count": 9,
+      "repos": [
+        "fasnow/fine",
+        "owl234/ARL-Next",
+        "FofaInfo/GoFOFA",
+        "ChenChen753/Nuclei_Gui",
+        "Ernket/shepherd",
+        "wenject/xl-search",
+        "youmulijiang/octox",
+        "onyphe/pyonyphe",
+        "projectdiscovery/uncover"
+      ]
+    },
+    {
+      "id": "schedule",
+      "name": "定时摊额度",
+      "count": 18,
+      "repos": [
+        "DropsDevopsOrg/ECommerceCrawlers",
+        "xiecat/fofax",
+        "testnet0/testnet",
+        "thinkoaa/Deadpool",
+        "owl234/ARL-Next",
+        "StanleyNull/AutoHunter",
+        "jiaocoll/BeeScan-web",
+        "cipher387/awesome-ip-search-engines",
+        "LubyRuffy/fofa",
+        "wx-chevalier/sentinel-scanner",
+        "dollmarker/crazy_edusrc",
+        "elementalsouls/Claude-BugHunter",
+        "BigBodyCobain/Shadowbroker",
+        "RaiderZP/cnvd_fofa_gather",
+        "wpsec/ARL-Source-Install"
+      ]
+    },
+    {
+      "id": "import_file",
+      "name": "文件导入旁路",
+      "count": 19,
+      "repos": [
+        "fasnow/fine",
+        "testnet0/testnet",
+        "thinkoaa/Deadpool",
+        "u21h2/nacs",
+        "langsasec/info-gathering",
+        "LubyRuffy/fofa",
+        "H-Limbus/NoMoney",
+        "dollmarker/crazy_edusrc",
+        "0x727/Space_view",
+        "10cks/fofaEX",
+        "wpsec/ARL-Source-Install",
+        "Summer177/FOFA_GUI",
+        "ChenChen753/Nuclei_Gui",
+        "MY0723/ShadowScan",
+        "Bouquets-ai/FOFAbat"
+      ]
+    },
+    {
+      "id": "limit_page",
+      "name": "limit/分页",
+      "count": 24,
+      "repos": [
+        "wgpsec/fofa_viewer",
+        "s7ckTeam/Glass",
+        "lemonlove7/EHole_magic",
+        "akkuman/rotateproxy",
+        "xiecat/fofax",
+        "thinkoaa/Deadpool",
+        "owl234/ARL-Next",
+        "Kento-Sec/AsamF",
+        "ffffffff0x/ones",
+        "akkuman/HunterApi",
+        "dollmarker/crazy_edusrc",
+        "Miagz/XrayFofa",
+        "FofaInfo/GoFOFA",
+        "testzboy/FlashSearch",
+        "Summer177/FOFA_GUI"
+      ]
+    },
+    {
+      "id": "provider_config",
+      "name": "provider 配置",
+      "count": 2,
+      "repos": [
+        "Kento-Sec/AsamF",
+        "projectdiscovery/uncover"
+      ]
+    }
+  ],
+  "gte_100": true,
+  "includes_uncover": true,
+  "note": "开源对策以多Key/余额选择/限速/分页/定时/导入旁路为主，无破解平台限额银弹"
+}</pre></div>
+<h2>策略命中（README）</h2>
+<table><thead><tr><th>ID</th><th>策略</th><th>命中</th><th>样例</th></tr></thead><tbody><tr><td>multi_key</td><td>多 Key</td><td>13</td><td>thinkoaa/Deadpool, owl234/ARL-Next, Kento-Sec/AsamF, StanleyNull/AutoHunter, cipher387/awesome-ip-search-engines, ffffffff0x/ones, akkuman/HunterApi, BigBodyCobain/Shadowbroker</td></tr><tr><td>balance_select</td><td>余额/积分选 Key</td><td>12</td><td>fasnow/fine, xzajyjs/ThunderSearch, Kento-Sec/AsamF, StanleyNull/AutoHunter, atdpa4sw0rd/Search-Tools, H-Limbus/NoMoney, wx-chevalier/sentinel-scanner, akkuman/HunterApi</td></tr><tr><td>rate_limit</td><td>客户端限速</td><td>3</td><td>BigBodyCobain/Shadowbroker, wenject/xl-search, projectdiscovery/uncover</td></tr><tr><td>retry</td><td>重试/冷却</td><td>9</td><td>fasnow/fine, owl234/ARL-Next, FofaInfo/GoFOFA, ChenChen753/Nuclei_Gui, Ernket/shepherd, wenject/xl-search, youmulijiang/octox, onyphe/pyonyphe</td></tr><tr><td>schedule</td><td>定时摊额度</td><td>18</td><td>DropsDevopsOrg/ECommerceCrawlers, xiecat/fofax, testnet0/testnet, thinkoaa/Deadpool, owl234/ARL-Next, StanleyNull/AutoHunter, jiaocoll/BeeScan-web, cipher387/awesome-ip-search-engines</td></tr><tr><td>import_file</td><td>文件导入旁路</td><td>19</td><td>fasnow/fine, testnet0/testnet, thinkoaa/Deadpool, u21h2/nacs, langsasec/info-gathering, LubyRuffy/fofa, H-Limbus/NoMoney, dollmarker/crazy_edusrc</td></tr><tr><td>limit_page</td><td>limit/分页</td><td>24</td><td>wgpsec/fofa_viewer, s7ckTeam/Glass, lemonlove7/EHole_magic, akkuman/rotateproxy, xiecat/fofax, thinkoaa/Deadpool, owl234/ARL-Next, Kento-Sec/AsamF</td></tr><tr><td>provider_config</td><td>provider 配置</td><td>2</td><td>Kento-Sec/AsamF, projectdiscovery/uncover</td></tr></tbody></table>
+<h2>筛选列表 (112)</h2>
+<table><thead><tr><th>#</th><th>仓库</th><th>Stars</th><th>语言</th><th>来源</th><th>描述</th></tr></thead>
+<tbody><tr><td>1</td><td><a href='https://github.com/achillean/shodan-python'>achillean/shodan-python</a></td><td>3579</td><td>Python</td><td>platform_signal</td><td>The official Python library for Shodan</td></tr><tr><td>2</td><td><a href='https://github.com/projectdiscovery/uncover'>projectdiscovery/uncover</a></td><td>3137</td><td>Go</td><td>direct_lookup</td><td>Quickly discover exposed hosts on the internet using multiple search engines.</td></tr><tr><td>3</td><td><a href='https://github.com/kkbo8005/mitan'>kkbo8005/mitan</a></td><td>2218</td><td></td><td>platform_signal</td><td>密探渗透测试工具包含资产信息收集，子域名爆破，搜索语法，资产测绘（聚合测绘，FO FA，Hunter，Quake,Zoomeye,DayDayMap,censys,shodan, 零零信安），指纹识别</td></tr><tr><td>4</td><td><a href='https://github.com/SleepingBag945/dddd'>SleepingBag945/dddd</a></td><td>1950</td><td>Go</td><td>direct_lookup</td><td>dddd是一款使用简单的批量信息收集,供应链漏洞探测工具，旨在优化红队工作流，减少伤肝的机械性操作。支持从Hunter、Fofa批量拉取目标</td></tr><tr><td>5</td><td><a href='https://github.com/wgpsec/fofa_viewer'>wgpsec/fofa_viewer</a></td><td>1816</td><td>Java</td><td>direct_lookup</td><td>A simple FOFA client written in JavaFX.  Made by WgpSec, Maintained by f1ashine.</td></tr><tr><td>6</td><td><a href='https://github.com/dark-kingA/superSearchPlus'>dark-kingA/superSearchPlus</a></td><td>1434</td><td>HTML</td><td>direct_lookup</td><td>superSearchPlus是聚合型信息收集插件，支持综合查询，资产测绘查询，信息收集 敏感信息提取 js资源扫描 目录扫描 vue组件扫描 整合了目前常见的资产测绘平台 专为白帽子提供快速侦测目标</td></tr><tr><td>7</td><td><a href='https://github.com/fasnow/fine'>fasnow/fine</a></td><td>1400</td><td></td><td>platform_signal</td><td>网络空间资产测绘、ICP备案、天眼查股权结构图、端口扫描、指纹识别、小程序敏感信息提取。</td></tr><tr><td>8</td><td><a href='https://github.com/s7ckTeam/Glass'>s7ckTeam/Glass</a></td><td>1009</td><td>Python</td><td>direct_lookup</td><td>Glass是一款针对资产列表的快速指纹识别工具，通过调用Fofa/ZoomEye/Shodan/360等api接口快速查询资产信息并识别重点资产的指纹，也可针对IP/IP段或资产列表进行快速的指纹识别</td></tr><tr><td>9</td><td><a href='https://github.com/lemonlove7/EHole_magic'>lemonlove7/EHole_magic</a></td><td>977</td><td>Go</td><td>platform_signal</td><td>EHole(棱洞)魔改。可对路径进行指纹识别；支持识别出来的重点资产进行漏洞检测(支持从hunter和fofa中提取资产)支持对ftp服务识别及爆破</td></tr><tr><td>10</td><td><a href='https://github.com/Cl0udG0d/Fofa-hack'>Cl0udG0d/Fofa-hack</a></td><td>880</td><td>Python</td><td>platform_signal</td><td>非付费会员，fofa数据采集工具</td></tr><tr><td>11</td><td><a href='https://github.com/xiecat/fofax'>xiecat/fofax</a></td><td>844</td><td>Go</td><td>platform_signal</td><td>FOFAX是一个基于fofa.info的API命令行查询工具</td></tr><tr><td>12</td><td><a href='https://github.com/i11us0ry/goon'>i11us0ry/goon</a></td><td>806</td><td></td><td>platform_signal</td><td>goon,集合了fscan和kscan等优秀工具功能的扫描爆破工具。功能包含：ip探活、port扫描、web指纹扫描、title扫描、压缩文件扫描、fofa获取、ms17010、mssql、mysql</td></tr><tr><td>13</td><td><a href='https://github.com/G3et/Search_Viewer'>G3et/Search_Viewer</a></td><td>789</td><td>Python</td><td>platform_signal</td><td>集Fofa、Hunter鹰图、Shodan、360 quake、Zoomeye 钟馗之眼、censys 为一体的空间测绘gui图形界面化工具，支持一键采集爬取和导出fofa、shodan等数据，方便快</td></tr><tr><td>14</td><td><a href='https://github.com/asaotomo/FofaMap'>asaotomo/FofaMap</a></td><td>786</td><td>Python</td><td>platform_signal</td><td>证据驱动的 AI 资产测绘与安全研判工具。以自然语言串联资产发现、AI 反思、授权验证与报告交付，将 FOFA、Nuclei 与 AI 助手融入同一工作流。原生支持 CLI / MCP / Skill</td></tr><tr><td>15</td><td><a href='https://github.com/testnet0/testnet'>testnet0/testnet</a></td><td>764</td><td>Shell</td><td>platform_signal</td><td>TestNet资产管理系统（资产管理|信息收集|暴露面管理|子域名扫描|C段扫描|端口扫描|漏洞扫描|Hunter|Fofa）</td></tr><tr><td>16</td><td><a href='https://github.com/thinkoaa/Deadpool'>thinkoaa/Deadpool</a></td><td>743</td><td>Go</td><td>platform+quota_hint</td><td>deadpool代理池工具，可从hunter、quake、fofa等网络空间测绘平台取高质量socks5代理，或本地导入socks5代理，轮询使用代理进行流量转发。</td></tr><tr><td>17</td><td><a href='https://github.com/u21h2/nacs'>u21h2/nacs</a></td><td>698</td><td>Go</td><td>platform_signal</td><td>事件驱动的渗透测试扫描器 Event-driven pentest scanner</td></tr><tr><td>18</td><td><a href='https://github.com/xzajyjs/ThunderSearch'>xzajyjs/ThunderSearch</a></td><td>667</td><td>Python</td><td>platform_signal</td><td>macOS上的小而美【Fofa、Shodan、Hunter、Zoomeye、Quake网络空间搜索引擎】闪电搜索器；GUI图形化(Mac/Windows)渗透测试信息搜集工具；资产搜集引擎；hw红队工</td></tr><tr><td>19</td><td><a href='https://github.com/fofapro/fofa_view'>fofapro/fofa_view</a></td><td>619</td><td>JavaScript</td><td>platform_signal</td><td>FOFA Pro view 是一款FOFA Pro 资产展示浏览器插件，目前兼容  Chrome、Firefox、Opera。</td></tr><tr><td>20</td><td><a href='https://github.com/RevoltSecurities/ShodanX'>RevoltSecurities/ShodanX</a></td><td>607</td><td>Python</td><td>platform_signal</td><td>ShodanX is a tool to gather information of targets using shodan dorks⚡.</td></tr><tr><td>21</td><td><a href='https://github.com/Kento-Sec/AsamF'>Kento-Sec/AsamF</a></td><td>601</td><td></td><td>direct_lookup</td><td>AsamF是集成Fofa、Quake、Hunter、Shodan、Zoomeye、Chinaz、0.zone及爱企查的一站式企业信息资产收集、网络资产测绘工具。</td></tr><tr><td>22</td><td><a href='https://github.com/StanleyNull/AutoHunter'>StanleyNull/AutoHunter</a></td><td>601</td><td>Python</td><td>platform_signal</td><td>自动化 SRC 漏洞挖掘系统：FOFA 资产测绘 + LLM 多 worker 自主挖掘/审核/情报沉淀。Powered By StanleyNull</td></tr><tr><td>23</td><td><a href='https://github.com/knownsec/ZoomEye-python'>knownsec/ZoomEye-python</a></td><td>574</td><td>Python</td><td>direct_lookup</td><td>ZoomEye-python: The official Python library and CLI by Knownsec 404 Team.</td></tr><tr><td>24</td><td><a href='https://github.com/censys/censys-python'>censys/censys-python</a></td><td>471</td><td>Python</td><td>platform_signal</td><td>An easy-to-use and lightweight API wrapper for Censys APIs.</td></tr><tr><td>25</td><td><a href='https://github.com/burpheart/koko-moni'>burpheart/koko-moni</a></td><td>458</td><td></td><td>direct_lookup</td><td>一个基于网络空间搜索引擎的攻击面管理平台，可定时进行资产信息爬取，及时发现新增资产，本项目聚合了 Fofa、Hunter、Quake、Zoomeye 和 Threatbook 的数据源，并对获取到的数</td></tr><tr><td>26</td><td><a href='https://github.com/jiaocoll/BeeScan-web'>jiaocoll/BeeScan-web</a></td><td>418</td><td>CSS</td><td>platform_signal</td><td>网络空间资产探测、网络测绘、Go语言、分布式、扫描、资产探测、资产测绘、红队、SRC | Cyberspace Asset Detection, Network Mapping, Go Languag</td></tr><tr><td>27</td><td><a href='https://github.com/orleven/Tentacle'>orleven/Tentacle</a></td><td>375</td><td>Python</td><td>platform_signal</td><td>Tentacle is a POC vulnerability verification and exploit framework. It supports free extension of ex</td></tr><tr><td>28</td><td><a href='https://github.com/FofaInfo/Awesome-FOFA'>FofaInfo/Awesome-FOFA</a></td><td>368</td><td></td><td>platform_signal</td><td>The FOFA Library collects usage tips, common scenarios, F&Q, and more for FOFA.</td></tr><tr><td>29</td><td><a href='https://github.com/langsasec/info-gathering'>langsasec/info-gathering</a></td><td>365</td><td></td><td>platform_signal</td><td>资产测绘，威胁情报中心，谷歌语法，外网，社工库，暗网，最新安全资讯</td></tr><tr><td>30</td><td><a href='https://github.com/LubyRuffy/fofa'>LubyRuffy/fofa</a></td><td>358</td><td>Ruby</td><td>platform_signal</td><td>fofa website</td></tr><tr><td>31</td><td><a href='https://github.com/atdpa4sw0rd/Search-Tools'>atdpa4sw0rd/Search-Tools</a></td><td>340</td><td>Python</td><td>platform_signal</td><td>聚合空间测绘搜索（Fofa,Zoomeye,Quake,Shodan,Censys,BinaryEdge）</td></tr><tr><td>32</td><td><a href='https://github.com/tangxiaofeng7/Fofa-collect'>tangxiaofeng7/Fofa-collect</a></td><td>334</td><td>Java</td><td>platform_signal</td><td>Fofa平台采集工具</td></tr><tr><td>33</td><td><a href='https://github.com/0x727/Space_view'>0x727/Space_view</a></td><td>319</td><td>JavaScript</td><td>platform_signal</td><td>Space_view 是一款Hunter(鹰图平台)或者FOFA平台 资产展示的浏览器油猴插件</td></tr><tr><td>34</td><td><a href='https://github.com/sdnewhop/grinder'>sdnewhop/grinder</a></td><td>299</td><td>Python</td><td>platform_signal</td><td>:mag_right: Python framework to automatically discover and enumerate hosts from different back-end s</td></tr><tr><td>35</td><td><a href='https://github.com/Yvesssn/fofa2Xray'>Yvesssn/fofa2Xray</a></td><td>282</td><td></td><td>platform_signal</td><td>User fofa api get hosts and xray to webscan.</td></tr><tr><td>36</td><td><a href='https://github.com/JettChenT/scan-for-webcams'>JettChenT/scan-for-webcams</a></td><td>275</td><td>Python</td><td>platform_signal</td><td>scan for webcams on the internet</td></tr><tr><td>37</td><td><a href='https://github.com/uknowsec/Fofa-gui'>uknowsec/Fofa-gui</a></td><td>270</td><td></td><td>platform_signal</td><td>Fofa采集工具-自修改版本</td></tr><tr><td>38</td><td><a href='https://github.com/Safe3/CVS'>Safe3/CVS</a></td><td>258</td><td></td><td>platform_signal</td><td>CVS is a powerful comprehensive attack surface management platform.  森罗万象-强大的网络空间测绘、资产管理、漏洞扫描等全生命漏洞周</td></tr><tr><td>39</td><td><a href='https://github.com/Miagz/XrayFofa'>Miagz/XrayFofa</a></td><td>243</td><td>Python</td><td>platform_signal</td><td>一款将xray和fofa完美结合的自动化工具,调用fofaAPI进行查询扫描,新增爬虫爬取扫描(懒人必备)</td></tr><tr><td>40</td><td><a href='https://github.com/10cks/fofaEX'>10cks/fofaEX</a></td><td>241</td><td>Java</td><td>direct_lookup</td><td>FOFA EX 是一款基于fofa api（也可导入鹰图、夸克文件）实现的红队综合利用工具，可基于模板把工具作为插件进行集成，自动化进行资产探测，目前提供的插件功能如下：探活、 nuclei 模板扫描</td></tr><tr><td>41</td><td><a href='https://github.com/ns3777k/go-shodan'>ns3777k/go-shodan</a></td><td>220</td><td>Go</td><td>platform_signal</td><td>Shodan API client</td></tr><tr><td>42</td><td><a href='https://github.com/H-Limbus/NoMoney'>H-Limbus/NoMoney</a></td><td>205</td><td>Python</td><td>platform_signal</td><td>NoMoney 是一款集成了fofa，奇安信的鹰图平台，360quake，且完全免费的信息收集工具。fofa 借助爬虫实现，其余平台利用各自的api进行信息收集。</td></tr><tr><td>43</td><td><a href='https://github.com/EXHades/CyberSpaceSearchEngine-Research'>EXHades/CyberSpaceSearchEngine-Research</a></td><td>201</td><td></td><td>platform_signal</td><td>网络空间测绘/搜索引擎相关的资料</td></tr><tr><td>44</td><td><a href='https://github.com/RaiderZP/cnvd_fofa_gather'>RaiderZP/cnvd_fofa_gather</a></td><td>189</td><td>Python</td><td>platform_signal</td><td>（由于fofa接口改变，所以该脚本已经失效了哦）通过公司名称，在fofa上搜索可能存在通用产品的公司；如果想挖掘cnvd证书，可导出注册资金大于5000w的公司到这个脚本中进行通用系统收集。</td></tr><tr><td>45</td><td><a href='https://github.com/ffffffff0x/ones'>ffffffff0x/ones</a></td><td>185</td><td>Go</td><td>platform_signal</td><td>可用于多个网络资产测绘引擎 API 的命令行查询工具</td></tr><tr><td>46</td><td><a href='https://github.com/noptrix/sshprank'>noptrix/sshprank</a></td><td>179</td><td>Python</td><td>platform_signal</td><td>A fast SSH mass-scanner, login cracker, banner grabber and password auth checker tool using the pyth</td></tr><tr><td>47</td><td><a href='https://github.com/GreyNoise-Intelligence/pygreynoise'>GreyNoise-Intelligence/pygreynoise</a></td><td>176</td><td>Python</td><td>direct_lookup</td><td>Python3 library and command line for GreyNoise</td></tr><tr><td>48</td><td><a href='https://github.com/fofapro/fofa-py'>fofapro/fofa-py</a></td><td>164</td><td>Python</td><td>direct_lookup</td><td>fofa pro的sdk，python语言版本</td></tr><tr><td>49</td><td><a href='https://github.com/xfiftyone/xTools'>xfiftyone/xTools</a></td><td>162</td><td></td><td>platform_signal</td><td>xTools，一个辅助小工具</td></tr><tr><td>50</td><td><a href='https://github.com/gelim/censys'>gelim/censys</a></td><td>153</td><td>Python</td><td>platform_signal</td><td>Python code to query the Censys public scan database.</td></tr><tr><td>51</td><td><a href='https://github.com/JLospinoso/memcachedump'>JLospinoso/memcachedump</a></td><td>142</td><td>Python</td><td>platform_signal</td><td>Python/Shodan tool for dumping exposed memcached server contents into local text files.</td></tr><tr><td>52</td><td><a href='https://github.com/FofaInfo/GoFOFA'>FofaInfo/GoFOFA</a></td><td>122</td><td>Go</td><td>direct_lookup</td><td>GoFOFA is a command-line tool for the FOFA API written in Golang.</td></tr><tr><td>53</td><td><a href='https://github.com/testzboy/FlashSearch'>testzboy/FlashSearch</a></td><td>121</td><td></td><td>platform_signal</td><td>闪电搜索是一个用户友好的多平台资产测绘客户端，支持Fofa、hunter、360quake、Zoomeye、零零信安等多平台界面化搜索</td></tr><tr><td>54</td><td><a href='https://github.com/wpsec/ARL-Source-Install'>wpsec/ARL-Source-Install</a></td><td>119</td><td>JavaScript</td><td>platform_signal</td><td>基于 ARL 深度扩展与持续优化的互联网资产自动化收集平台，面向资产发现、暴露面梳理、风险排查与持续监测等场景，提供域名识别、子域名发现、测绘引擎查询、端口与服务识别、指纹分析、URL 提取、漏洞检测</td></tr><tr><td>55</td><td><a href='https://github.com/HalilDeniz/NetworkSherlock'>HalilDeniz/NetworkSherlock</a></td><td>117</td><td>Python</td><td>platform_signal</td><td>NetworkSherlock: powerful and flexible port scanning tool With Shodan </td></tr><tr><td>56</td><td><a href='https://github.com/bwcxljsm/Fofa-collect'>bwcxljsm/Fofa-collect</a></td><td>111</td><td>Java</td><td>platform_signal</td><td>Fofa采集工具</td></tr><tr><td>57</td><td><a href='https://github.com/Summer177/FOFA_GUI'>Summer177/FOFA_GUI</a></td><td>110</td><td>Python</td><td>platform_signal</td><td>FOFA GUI工具，支持存活检测，icon_hash转换，备份扫描</td></tr><tr><td>58</td><td><a href='https://github.com/a1most/disu'>a1most/disu</a></td><td>101</td><td>Python</td><td>platform_signal</td><td>包含crt.sh、fullhunt、fofa、360quake、fofa、hunter、virustotal、zoomeye、rapiddns、certspotter、chaziyu、dnsscan、</td></tr><tr><td>59</td><td><a href='https://github.com/ChenChen753/Nuclei_Gui'>ChenChen753/Nuclei_Gui</a></td><td>99</td><td>Python</td><td>platform_signal</td><td>基于 PyQt5 的 Nuclei 漏洞扫描图形化工具，支持 POC 管理、FOFA/Hunter/Shodan 资产搜索、AI 辅助分析、漏洞报告生成等功能</td></tr><tr><td>60</td><td><a href='https://github.com/naozibuhao/fofatools'>naozibuhao/fofatools</a></td><td>95</td><td></td><td>platform_signal</td><td></td></tr><tr><td>61</td><td><a href='https://github.com/Cl0udG0d/Fofa-script'>Cl0udG0d/Fofa-script</a></td><td>83</td><td>Python</td><td>platform_signal</td><td>Fofa爬虫</td></tr><tr><td>62</td><td><a href='https://github.com/OneSourceCat/SimpleZoomeye'>OneSourceCat/SimpleZoomeye</a></td><td>76</td><td>PHP</td><td>platform_signal</td><td>A simple Zoomeye written by python,more details click this link: http://blog.csdn.net/u011721501/art</td></tr><tr><td>63</td><td><a href='https://github.com/akkuman/HunterApi'>akkuman/HunterApi</a></td><td>76</td><td>Python</td><td>platform_signal</td><td>奇安信的网络空间测绘引擎 hunter 的 api 查询导出工具</td></tr><tr><td>64</td><td><a href='https://github.com/binganao/TaiO'>binganao/TaiO</a></td><td>74</td><td>Go</td><td>platform_signal</td><td>TaiO 的定位是一款用于攻击方对靶标资产梳理，快速定位脆弱资产的网络空间测绘工具</td></tr><tr><td>65</td><td><a href='https://github.com/Xc1Ym/cyberspace_map_API'>Xc1Ym/cyberspace_map_API</a></td><td>72</td><td>Python</td><td>platform_signal</td><td>Use Fofa、shodan、zoomeye、360quake to collect information(e.g:domain,IP,CMS,OS)同时调用Fofa、shodan、zoomeye</td></tr><tr><td>66</td><td><a href='https://github.com/shadowabi/AutoDomain'>shadowabi/AutoDomain</a></td><td>70</td><td>Go</td><td>platform_signal</td><td>自动提取主域名/IP，并调用fofa、quake、hunter等网络资产测绘系统搜集子域名，可配合指纹扫描工具达到快速资产整理</td></tr><tr><td>67</td><td><a href='https://github.com/OpenFilters/internet-scanners'>OpenFilters/internet-scanners</a></td><td>64</td><td>Shell</td><td>platform_signal</td><td>List of IPs and ranges belonging to common internet wide scanning organizations like Stretchoid, Cen</td></tr><tr><td>68</td><td><a href='https://github.com/wudicainiao/Fofa-Cscan'>wudicainiao/Fofa-Cscan</a></td><td>64</td><td>Python</td><td>platform_signal</td><td>a Simple tool.Based on fofa.so</td></tr><tr><td>69</td><td><a href='https://github.com/colind0pe/new_cnvd_fofa_gather'>colind0pe/new_cnvd_fofa_gather</a></td><td>62</td><td>Python</td><td>platform_signal</td><td>通过公司名称，在fofa上搜索可能存在通用产品的公司；如果想挖掘cnvd证书，可导出注册资金大于5000w的公司到这个脚本中进行通用系统收集。</td></tr><tr><td>70</td><td><a href='https://github.com/Bronya-Rayi/PDScan'>Bronya-Rayi/PDScan</a></td><td>61</td><td>CSS</td><td>platform_signal</td><td>简单的一键式网络空间资产搜集测绘和Web漏扫的结合工具，Web端管理页面，只需要输入域名或ip，结合了oneforall、scaninfo、httpx、crawlergo、xray等多个优秀工具</td></tr><tr><td>71</td><td><a href='https://github.com/wjz-sec/Sentry-Hawk'>wjz-sec/Sentry-Hawk</a></td><td>61</td><td>Python</td><td>platform_signal</td><td>寻迹 - 本平台的核心思路是从攻击者视角出发，对企业的网络资产进行全面、深入的审视与管理。通过自动化手段，实现对网络空间的快速测绘，精准识别资产，将资产、漏洞、任务等进行统一管理，以便企业安全团队能够</td></tr><tr><td>72</td><td><a href='https://github.com/censys/nmap-censys'>censys/nmap-censys</a></td><td>59</td><td>Lua</td><td>platform_signal</td><td>NSE script which leverages the Censys Search API for passive data collection</td></tr><tr><td>73</td><td><a href='https://github.com/dollmarker/crazy_edusrc'>dollmarker/crazy_edusrc</a></td><td>58</td><td>TypeScript</td><td>platform_signal</td><td>🎯 EduSRC 教育行业漏洞猎洞助手 — Chrome 扩展 | 40+ 教育专用 Dork | 攻击面分类 | Fofa/Quake/Hunter/ZoomEye 一键联动 | 批量高危执行 | </td></tr><tr><td>74</td><td><a href='https://github.com/s7ckTeam/Photostudio'>s7ckTeam/Photostudio</a></td><td>55</td><td>Python</td><td>platform_signal</td><td>Photostudio是一款能进行自动化检测网页存活并实时给网页拍照的工具，通过调用Fofa/Zoomeye/360qua/shodan等 Api快速准确查询资产并进行网页截图，从而实施进一步的信息筛</td></tr><tr><td>75</td><td><a href='https://github.com/HACK-THE-WORLD/ConvertiX'>HACK-THE-WORLD/ConvertiX</a></td><td>53</td><td>Rust</td><td>platform_signal</td><td>ConvertiX, 一款将常用网络空间测绘平台语句之间互相转换的工具。</td></tr><tr><td>76</td><td><a href='https://github.com/MY0723/ShadowScan'>MY0723/ShadowScan</a></td><td>53</td><td></td><td>platform_signal</td><td>ShadowScan 是一款面向安全从业人员的自动化信息泄露扫描与资产测绘工具。深度整合多平台搜索引擎，通过自动化 Dork 语法扫描发现暴露在公网的敏感文件，并自动提取身份证号、手机号、学号、邮箱、</td></tr><tr><td>77</td><td><a href='https://github.com/wlzh/fofa-derp-scanner'>wlzh/fofa-derp-scanner</a></td><td>53</td><td>Python</td><td>platform_signal</td><td>远程内网穿透、远程桌面Tailscale工具的免费中继查找教程</td></tr><tr><td>78</td><td><a href='https://github.com/WingBy-Fkalis/RongIOC'>WingBy-Fkalis/RongIOC</a></td><td>51</td><td></td><td>platform_signal</td><td>网络空间测绘APT自动化拓线工具 (Cyberspace Mapping APT Automated Line Extension Tool )</td></tr><tr><td>79</td><td><a href='https://github.com/ifconfig-me/FOFA-Hacking-Queries---API-Key-Hunter'>ifconfig-me/FOFA-Hacking-Queries---API-Key-Hunter</a></td><td>51</td><td></td><td>platform+quota_hint</td><td>FOFA Hacking Queries - API Key Hunter</td></tr><tr><td>80</td><td><a href='https://github.com/HsGalaxy/fofaMAX'>HsGalaxy/fofaMAX</a></td><td>49</td><td>Python</td><td>platform_signal</td><td>一个用于突破部分fofa api搜索的 单次一万条返回上限的应用，实现低成本得到尽可能全面的搜索结果。</td></tr><tr><td>81</td><td><a href='https://github.com/ibaiw/fofa'>ibaiw/fofa</a></td><td>48</td><td></td><td>platform_signal</td><td>Fofa网络测绘命令汇总（长期更新～）</td></tr><tr><td>82</td><td><a href='https://github.com/Ggasdfg321/FreeFRP'>Ggasdfg321/FreeFRP</a></td><td>46</td><td>Go</td><td>platform_signal</td><td>通过fofa、hunter、shadon导出frp服务器地址，找出未设置密码的frp服务器（白嫖）</td></tr><tr><td>83</td><td><a href='https://github.com/wenject/xl-search'>wenject/xl-search</a></td><td>45</td><td>Rust</td><td>direct_lookup</td><td></td></tr><tr><td>84</td><td><a href='https://github.com/huaimeng666/gofinger'>huaimeng666/gofinger</a></td><td>44</td><td>Python</td><td>platform_signal</td><td>GoFinger是一款专为红队攻防和企业资产管理设计的下一代web指纹发现、指纹识别工具。基于 Go 语言开发，它不仅继承了传统指纹工具的识别能力，更在性能、可扩展性和输出质量上进行了深度优化。  它</td></tr><tr><td>85</td><td><a href='https://github.com/asaotomo/FofaMap-Cloud'>asaotomo/FofaMap-Cloud</a></td><td>41</td><td>Python</td><td>platform_signal</td><td>FofaMap云查询版是基于C/S架构打造的Fofa数据采集器，仅需配置好一个服务端，即可实现多个客户端同时在线查询，其客户端支持FofaMap国庆版全部功能。</td></tr><tr><td>86</td><td><a href='https://github.com/L10nK1n6/LazyDog'>L10nK1n6/LazyDog</a></td><td>40</td><td>Go</td><td>platform_signal</td><td>LazyDog是一款通过网络空间测绘引擎读取资产并进行指纹识别的工具</td></tr><tr><td>87</td><td><a href='https://github.com/T3nk0/CScan'>T3nk0/CScan</a></td><td>40</td><td>Go</td><td>platform_signal</td><td>CScan 是一个基于Go语言开发的网络空间资产搜索工具，支持多个主流网络空间搜索引擎：FOFA Hunter Quake，能够快速搜索IP、域名等资产信息。</td></tr><tr><td>88</td><td><a href='https://github.com/Sweelg/Fofa-grammar'>Sweelg/Fofa-grammar</a></td><td>39</td><td></td><td>platform_signal</td><td>Fofa语法大全，持续更新~</td></tr><tr><td>89</td><td><a href='https://github.com/sv3nbeast/X-Fofa'>sv3nbeast/X-Fofa</a></td><td>39</td><td>Python</td><td>platform_signal</td><td>Fofa的API快速调用，使用了一些小Tips，自用勿传</td></tr><tr><td>90</td><td><a href='https://github.com/fofapro/fofa-go'>fofapro/fofa-go</a></td><td>37</td><td>Go</td><td>platform_signal</td><td>fofa pro的sdk，go语言版本</td></tr><tr><td>91</td><td><a href='https://github.com/zoomeye-ai/ZoomEye-python'>zoomeye-ai/ZoomEye-python</a></td><td>36</td><td>Python</td><td>platform_signal</td><td>ZoomEye-python: The official Python library and CLI</td></tr><tr><td>92</td><td><a href='https://github.com/bxxiaoxiong/cnvd_fofa_assets'>bxxiaoxiong/cnvd_fofa_assets</a></td><td>34</td><td>Python</td><td>platform_signal</td><td>通过爱企查和FOFA接口获取注册资本大于5000w公司的公网通用系统，方便获得CNVD证书          在搜索公网资产数量的基础上增加使用fid参数查询，结果更精准</td></tr><tr><td>93</td><td><a href='https://github.com/Bouquets-ai/FOFAbat'>Bouquets-ai/FOFAbat</a></td><td>31</td><td>Python</td><td>platform_signal</td><td>FOFA批量脚本，有爬虫和api两种版本</td></tr><tr><td>94</td><td><a href='https://github.com/kkx600/Assetstocollect'>kkx600/Assetstocollect</a></td><td>27</td><td>Python</td><td>platform_signal</td><td>一款基于fofa api语句的资产收集工具，用于红队快速收集顶级域名或者ip相关关联的资产</td></tr><tr><td>95</td><td><a href='https://github.com/thinkoaa/Dlam'>thinkoaa/Dlam</a></td><td>27</td><td>Go</td><td>platform_signal</td><td>反连助手：发现可以映射本地端口的互联网IP，本工具可从hunter、quake、fofa等网络空间测绘平台，收集、探测互联网IP，并通过配置文件中的端口映射关系，把本地端口映射到互联网IP指定的端口，</td></tr><tr><td>96</td><td><a href='https://github.com/Ernket/shepherd'>Ernket/shepherd</a></td><td>25</td><td>Python</td><td>platform_signal</td><td>将fofa quake zoomeye hunter等空间测绘聚合的小工具</td></tr><tr><td>97</td><td><a href='https://github.com/foyaga/IntegSearch'>foyaga/IntegSearch</a></td><td>24</td><td>Python</td><td>platform_signal</td><td>集成6款网络空间搜索引擎（fofa、shodan、hunter、zoomeye、quake、zone(零零信安)）及github聚合搜索工具。</td></tr><tr><td>98</td><td><a href='https://github.com/onyphe/pyonyphe'>onyphe/pyonyphe</a></td><td>16</td><td>Python</td><td>direct_lookup</td><td></td></tr><tr><td>99</td><td><a href='https://github.com/RuoJi6/fofa_quake_hunter_mcp'>RuoJi6/fofa_quake_hunter_mcp</a></td><td>14</td><td>Python</td><td>direct_lookup</td><td></td></tr><tr><td>100</td><td><a href='https://github.com/YetClass/QuakeAPI'>YetClass/QuakeAPI</a></td><td>13</td><td></td><td>platform_signal</td><td>360网络空间测绘系统（Quake）API</td></tr><tr><td>101</td><td><a href='https://github.com/RobertWang4/Cybersearch'>RobertWang4/Cybersearch</a></td><td>5</td><td>Python</td><td>platform_signal</td><td> Aggregated cyberspace search CLI — query FOFA, ZoomEye, Shodan, Hunter, Quake, DayDayMap with unifi</td></tr><tr><td>102</td><td><a href='https://github.com/SpenserCai/Hunter-SDK'>SpenserCai/Hunter-SDK</a></td><td>5</td><td>Python</td><td>direct_lookup</td><td>奇安信 Hunter SDK</td></tr><tr><td>103</td><td><a href='https://github.com/403sec/DayDayMap-GUI'>403sec/DayDayMap-GUI</a></td><td>2</td><td></td><td>platform_signal</td><td>🚀 DayDayMap网络空间资产测绘GUI工具</td></tr><tr><td>104</td><td><a href='https://github.com/Explorer1092/quake_sdk'>Explorer1092/quake_sdk</a></td><td>1</td><td>Python</td><td>direct_lookup</td><td></td></tr><tr><td>105</td><td><a href='https://github.com/LessonXK/fofaSearch'>LessonXK/fofaSearch</a></td><td>1</td><td>Python</td><td>platform_signal</td><td>fofaSearch.py -r "test" -c "_fofapro_ars_session=716f501950c094e9a159edcb49eff670"</td></tr><tr><td>106</td><td><a href='https://github.com/PaoloPr11/uncover-termux'>PaoloPr11/uncover-termux</a></td><td>0</td><td></td><td>platform_signal</td><td>Bash/Termux-oriented companion for ProjectDiscovery Uncover, designed for non-root Android environme</td></tr><tr><td>107</td><td><a href='https://github.com/deepbreath/https-github.com-achillean-shodan-python'>deepbreath/https-github.com-achillean-shodan-python</a></td><td>0</td><td></td><td>platform_signal</td><td></td></tr><tr><td>108</td><td><a href='https://github.com/dovel-pr17-validation-2/pr17r41-go-uncover'>dovel-pr17-validation-2/pr17r41-go-uncover</a></td><td>0</td><td>Go</td><td>platform_signal</td><td>Dovel r41 test mirror of projectdiscovery/uncover (temporary)</td></tr><tr><td>109</td><td><a href='https://github.com/jabear0914/https-github.com-achillean-shodan-python-tree-master-docs'>jabear0914/https-github.com-achillean-shodan-python-tree-master-docs</a></td><td>0</td><td></td><td>platform_signal</td><td></td></tr><tr><td>110</td><td><a href='https://github.com/kjakzxaj/fofa-viewer-go'>kjakzxaj/fofa-viewer-go</a></td><td>0</td><td>Go</td><td>platform_signal</td><td>基于 WgpSec fofa_viewer 的 Go + Wails 移植（非官方客户端）</td></tr><tr><td>111</td><td><a href='https://github.com/osflaky/exp-wgpsec-fofa_viewer'>osflaky/exp-wgpsec-fofa_viewer</a></td><td>0</td><td>Java</td><td>platform_signal</td><td>snapshot of wgpsec/fofa_viewer at a pinned commit, for cross platform ci legs</td></tr><tr><td>112</td><td><a href='https://github.com/youmulijiang/octox'>youmulijiang/octox</a></td><td>0</td><td>Rust</td><td>direct_lookup</td><td>一个窗口，十个测绘引擎。基于 Rust + GPUI 的跨平台网络空间测绘聚合搜索客户端，支持统一查询语法、资产导出与 MCP 服务。</td></tr></tbody></table>
+</main></body></html>

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>步骤7 指纹/截图/归类 验证</title>
+<style>
+body{font:14px/1.5 Segoe UI,PingFang SC,sans-serif;margin:0;background:#f6f5f2;color:#1c1b19}
+main{max-width:1100px;margin:0 auto;padding:24px 16px 64px}
+.card{background:#fff;border:1px solid #e4e0d8;border-radius:12px;padding:14px 16px;margin:12px 0}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e4e0d8;font-size:13px}
+th,td{padding:6px 8px;border-top:1px solid #e4e0d8;text-align:left;vertical-align:top}
+th{color:#5e5a54} .ok{color:#1a6b3a} code{background:#f0eee8;padding:1px 4px;border-radius:4px}
+</style>
+</head>
+<body>
+<main>
+<h1>步骤 7：探活后指纹、截图、归类</h1>
+<div class="card">
+<p>调研 <strong>100</strong> 仓 + 5 篇优质博客 → <code>step7_auto/</code>。</p>
+<p>主干：<code>httpx -tech-detect</code> → 分桶归类 → 可选单一截图引擎。</p>
+</div>
+
+<h2>选型</h2>
+<table>
+<thead><tr><th>职责</th><th>主干</th><th>避免</th></tr></thead>
+<tbody>
+<tr><td>指纹</td><td>httpx -td</td><td>whatweb+webanalyze+httpx 三开</td></tr>
+<tr><td>截图</td><td>httpx -ss 或 gowitness 二选一</td><td>三套截图</td></tr>
+<tr><td>归类</td><td>status/tech/title 分桶</td><td>本步全量 nuclei CVE</td></tr>
+<tr><td>外冗</td><td>favicon 归并；EHole 仅 unknown_tech</td><td>—</td></tr>
+</tbody>
+</table>
+
+<h2>货拉拉探针（20 HTTPS）</h2>
+<div class="card">
+<p class="ok">live=14；buckets: login / auth_wall / api / unknown_tech</p>
+<pre>python step7_auto/step7_collect.py -f huolala_urls.txt -o out_huolala --rate-limit 12</pre>
+</div>
+
+<h2>文档</h2>
+<ul>
+<li><code>step7_auto/IDEAS_FROM_100.md</code></li>
+<li><code>step7_auto/catalog_100.json</code>（含 blogs）</li>
+<li><code>step7_auto/DESIGN.md</code></li>
+</ul>
+</main>
+</body>
+</html>

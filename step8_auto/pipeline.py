@@ -1,0 +1,1058 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""步骤8：编排 1–7，去重，可重跑。
+
+用法:
+  python pipeline.py --entities entities.txt -o runs/demo --profile standard
+  python pipeline.py --roots roots.txt -o runs/demo --from-step 3 --profile quick
+  python pipeline.py --roots roots.txt -o runs/demo --only 6,7 --force
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+ROOT = Path(__file__).resolve().parent
+WORKSPACE = ROOT.parent
+PY = sys.executable
+PIPELINE_VERSION = "8.3.0"
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(WORKSPACE) not in sys.path:
+    sys.path.insert(0, str(WORKSPACE))
+
+from dedupe import (  # noqa: E402
+    dedupe_hosts,
+    dedupe_urls,
+    inputs_hash,
+    merge_host_files,
+    normalize_host,
+    read_lines,
+    write_lines,
+)
+from common.progress import build_progress  # noqa: E402
+from common.rank import cap_ranked, rank_hosts, rank_urls  # noqa: E402
+from common.runtime import atomic_write_json  # noqa: E402
+from common.snapshot import write_snapshot_and_diff  # noqa: E402
+
+STEP_SCRIPTS = {
+    "12": WORKSPACE / "step12_auto" / "step12_collect.py",
+    "3": WORKSPACE / "step3_auto" / "step3_collect.py",
+    "3b": WORKSPACE / "step3b_urljs_auto" / "step3b_collect.py",
+    "45": WORKSPACE / "step45_auto" / "step45_collect.py",
+    "6": WORKSPACE / "step6_auto" / "step6_collect.py",
+    "7": WORKSPACE / "step7_auto" / "step7_collect.py",
+}
+
+# 依赖：完成这些步骤后才能跑
+DEPS: dict[str, list[str]] = {
+    "12": [],
+    "3": ["12"],
+    "3b": ["12"],
+    "3bjs": ["3", "3b"],
+    "45": ["12", "3"],
+    "merge": ["3", "3b", "3bjs", "45"],
+    "6": ["merge"],
+    "7": ["6"],
+}
+
+PROFILES: dict[str, dict[str, Any]] = {
+    "quick": {
+        "types": "web",
+        "step3_resolve": False,
+        "step3_active": False,
+        "step3b": False,
+        "step3b_js": False,
+        "step3b_max_js": 0,
+        "step3b_max_html": 0,
+        "step45": False,
+        "step6_profile": "classify",
+        "step7_screenshot": False,
+        "step7_ehole": False,
+        "step7_favicon": False,
+        "max_hosts": 80,
+        "max_urls": 80,
+    },
+    "standard": {
+        "types": "web,app,mapp",
+        "step3_resolve": True,
+        "step3_active": False,
+        "step3b": True,
+        "step3b_no_crawl": False,
+        "step3b_depth": 2,
+        "step3b_js": True,
+        "step3b_max_js": 80,
+        "step3b_max_html": 40,
+        "step45": True,
+        "step45_uncover": False,
+        "step6_profile": "gentle",
+        "step7_screenshot": False,
+        "step7_ehole": True,
+        "step7_favicon": True,
+        "max_hosts": 200,
+        "max_urls": 200,
+    },
+    "deep": {
+        "types": "web,app,mapp,kapp",
+        "step3_resolve": True,
+        "step3_active": True,
+        "step3b": True,
+        "step3b_no_crawl": False,
+        "step3b_depth": 3,
+        "step3b_js": True,
+        "step3b_max_js": 200,
+        "step3b_max_html": 120,
+        "step45": True,
+        "step45_uncover": True,
+        "step6_profile": "standard",
+        "step7_screenshot": False,
+        "step7_ehole": True,
+        "step7_favicon": True,
+        "max_hosts": 3000,
+        "max_urls": 3000,
+    },
+}
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@dataclass
+class RunConfig:
+    outdir: Path
+    profile: str = "standard"
+    entities: Path | None = None
+    roots: Path | None = None
+    force: bool = False
+    keep_going: bool = False
+    only: set[str] = field(default_factory=set)
+    skip: set[str] = field(default_factory=set)
+    from_step: str | None = None
+    dry_run: bool = False
+    max_hosts: int | None = None
+    max_urls: int | None = None
+    targets: Path | None = None  # 直接喂步骤7 的 URL/主机列表
+
+    def profile_opts(self) -> dict[str, Any]:
+        base = dict(PROFILES.get(self.profile) or PROFILES["standard"])
+        if self.max_hosts is not None:
+            base["max_hosts"] = self.max_hosts
+        if self.max_urls is not None:
+            base["max_urls"] = self.max_urls
+        return base
+
+
+LogFn = Callable[[str], None]
+
+
+class Pipeline:
+    def __init__(self, cfg: RunConfig, log: LogFn | None = None) -> None:
+        self.cfg = cfg
+        self.log = log or (lambda m: print(m, flush=True))
+        self.outdir = cfg.outdir
+        self.merged = self.outdir / "merged"
+        self.state_path = self.outdir / "pipeline_state.json"
+        self._lock = threading.Lock()
+        self.state: dict[str, Any] = {
+            "run_id": self.outdir.name,
+            "profile": cfg.profile,
+            "started_at": utc_now(),
+            "status": "running",
+            "steps": {},
+            "active": [],
+            "artifacts": {},
+        }
+
+    # ----- state -----
+    def _save(self) -> None:
+        with self._lock:
+            self.state_path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_json(self.state_path, self.state)
+            atomic_write_json(self.outdir / "progress.json", build_progress(self.state))
+
+    def _step_dir(self, sid: str) -> Path:
+        if sid == "3bjs":
+            return self.outdir / "step_3b"
+        return self.outdir / f"step_{sid}"
+
+    def _meta_path(self, sid: str) -> Path:
+        if sid == "3bjs":
+            return self.outdir / "step_3b" / "js_step_meta.json"
+        return self._step_dir(sid) / "step_meta.json"
+
+    def _wanted(self, sid: str) -> bool:
+        if sid == "3bjs":
+            if "3bjs" in self.cfg.skip or "3b" in self.cfg.skip:
+                return False
+            if self.cfg.only:
+                return bool(self.cfg.only & {"3b", "3bjs", "3", "6", "7", "merge"})
+            order = ["12", "3", "3b", "3bjs", "45", "merge", "6", "7"]
+            if self.cfg.from_step and self.cfg.from_step in order:
+                return order.index("3bjs") >= order.index(self.cfg.from_step)
+            return True
+        if self.cfg.only and sid not in self.cfg.only and sid != "merge":
+            # merge 在 only 含 6/7 时仍需要
+            if sid == "merge" and (self.cfg.only & {"6", "7", "merge"}):
+                return True
+            if sid != "merge":
+                return False
+        if sid in self.cfg.skip:
+            return False
+        order = ["12", "3", "3b", "3bjs", "45", "merge", "6", "7"]
+        if self.cfg.from_step:
+            if self.cfg.from_step not in order:
+                return True
+            return order.index(sid) >= order.index(self.cfg.from_step)
+        return True
+
+    def _fingerprint(self, sid: str) -> str:
+        parts = [PIPELINE_VERSION, sid]
+        script = STEP_SCRIPTS.get(sid) or (STEP_SCRIPTS.get("3b") if sid == "3bjs" else None)
+        files = [script] if script else []
+        files += [
+            ROOT / "pipeline.py",
+            ROOT / "dedupe.py",
+            WORKSPACE / "common" / "netguard.py",
+            WORKSPACE / "common" / "http_classify.py",
+            WORKSPACE / "common" / "rank.py",
+            WORKSPACE / "common" / "js_extract.py",
+        ]
+        for p in files:
+            if p and p.exists():
+                st = p.stat()
+                parts.append(f"{p.name}:{st.st_mtime_ns}:{st.st_size}")
+        return "|".join(parts)
+
+    def _read_step_summary(self, sid: str) -> dict[str, Any]:
+        names = ("js_summary.json",) if sid == "3bjs" else ("summary.json", "summary_step6.json")
+        for name in names:
+            p = self._step_dir(sid) / name
+            if p.exists():
+                try:
+                    data = json.loads(p.read_text(encoding="utf-8"))
+                    if isinstance(data, dict):
+                        return data
+                except Exception:  # noqa: BLE001
+                    return {}
+        return {}
+
+    def _status_from_run(self, sid: str, code: int) -> str:
+        if code != 0:
+            return "failed"
+        st = str(self._read_step_summary(sid).get("status") or "ok")
+        if st in ("failed", "degraded", "skipped"):
+            return st
+        return "ok"
+
+    def _prepare_outdir(self, sid: str) -> Path:
+        out = self._step_dir(sid)
+        if sid == "3bjs":
+            out.mkdir(parents=True, exist_ok=True)
+            return out
+        if self.cfg.force and out.exists():
+            shutil.rmtree(out, ignore_errors=True)
+        out.mkdir(parents=True, exist_ok=True)
+        return out
+
+    def _should_skip_cached(self, sid: str, input_paths: list[Path], extra: str) -> bool:
+        if self.cfg.force:
+            return False
+        meta_p = self._meta_path(sid)
+        if not meta_p.exists():
+            return False
+        try:
+            meta = json.loads(meta_p.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            return False
+        if meta.get("status") != "ok":
+            return False
+        ih = inputs_hash(input_paths, extra=extra + "|" + self._fingerprint(sid))
+        return meta.get("input_hash") == ih
+
+    def _mark(
+        self,
+        sid: str,
+        status: str,
+        *,
+        input_hash: str = "",
+        cmd: list[str] | None = None,
+        error: str = "",
+        outputs: dict[str, str] | None = None,
+        skipped: bool = False,
+        elapsed: float = 0.0,
+    ) -> None:
+        info = {
+            "status": status,
+            "skipped": skipped,
+            "input_hash": input_hash,
+            "cmd": cmd or [],
+            "error": error,
+            "outputs": outputs or {},
+            "elapsed_sec": round(elapsed, 2),
+            "updated_at": utc_now(),
+        }
+        self.state["steps"][sid] = info
+        active = [x for x in (self.state.get("active") or []) if x != sid]
+        self.state["active"] = active
+        sd = self._step_dir(sid)
+        sd.mkdir(parents=True, exist_ok=True)
+        meta_name = "js_step_meta.json" if sid == "3bjs" else "step_meta.json"
+        (sd / meta_name).write_text(
+            json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        self._save()
+
+    def _begin(self, sid: str) -> None:
+        active = list(self.state.get("active") or [])
+        if sid not in active:
+            active.append(sid)
+        self.state["active"] = active
+        self._save()
+        from common.progress import stage_label
+
+        self.log(f"[progress] 正在{stage_label(sid)}")
+
+    # ----- exec -----
+    def _abs_args(self, args: list[str]) -> list[str]:
+        """把看起来像路径的参数转成绝对路径，避免子进程 cwd=脚本目录后相对路径失效。"""
+        out: list[str] = []
+        pathish = {"-f", "-o", "--entities", "--hosts", "--orgs", "--live", "--seeds", "--domains-file", "--targets-file", "--hosts-file", "--urls-file", "--file", "--roots-file", "--dnsx-jsonl", "--wordlist", "--bin-dir"}
+        # 也处理位置：前一个 token 是 path flag
+        prev = ""
+        for a in args:
+            if prev in pathish or prev in {"-f", "-o"}:
+                try:
+                    out.append(str(Path(a).resolve()))
+                except Exception:  # noqa: BLE001
+                    out.append(a)
+            else:
+                out.append(a)
+            prev = a
+        return out
+
+    def _run_py(self, sid: str, script: Path, args: list[str], timeout: int = 7200) -> tuple[int, str]:
+        abs_args = self._abs_args(args)
+        cmd = [PY, str(script), *abs_args]
+        self.log(f"[{sid}] $ {' '.join(cmd)}")
+        if self.cfg.dry_run:
+            return 0, "dry-run"
+        env = os.environ.copy()
+        env["PYTHONUTF8"] = "1"
+        try:
+            p = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                cwd=str(script.parent),
+                env=env,
+            )
+        except subprocess.TimeoutExpired as exc:
+            out = (exc.stdout or "") + (exc.stderr or "")
+            return 124, out + "\ntimeout"
+        blob = (p.stdout or "") + ("\n" + p.stderr if p.stderr else "")
+        # 流式感：把末尾打到日志
+        tail = "\n".join(blob.splitlines()[-30:])
+        if tail.strip():
+            self.log(f"[{sid}] --- output tail ---\n{tail}")
+        log_path = self._step_dir(sid) / "run.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_path.write_text(blob, encoding="utf-8")
+        return p.returncode, blob
+
+    def _ensure_roots(self) -> Path:
+        """返回 roots.txt；可由 step12 产出或用户直接提供。"""
+        roots_out = self.outdir / "roots.txt"
+        if self.cfg.roots and self.cfg.roots.exists():
+            lines = dedupe_hosts(read_lines(self.cfg.roots))
+            write_lines(roots_out, lines)
+            self.state["artifacts"]["roots"] = str(roots_out)
+            self._save()
+            return roots_out
+        # 从 step_12 取
+        cand = self._step_dir("12") / "roots.txt"
+        if cand.exists():
+            write_lines(roots_out, dedupe_hosts(read_lines(cand)))
+            self.state["artifacts"]["roots"] = str(roots_out)
+            self._save()
+            return roots_out
+        if roots_out.exists():
+            return roots_out
+        raise FileNotFoundError("缺少 roots：请提供 --roots 或先跑步骤 12（--entities）")
+
+    # ----- steps -----
+    def step_12(self) -> None:
+        sid = "12"
+        if not self._wanted(sid):
+            self.log(f"[{sid}] skipped (not wanted)")
+            return
+        if self.cfg.roots and not self.cfg.entities:
+            self.log(f"[{sid}] skipped (using --roots)")
+            self._mark(sid, "ok", skipped=True, outputs={"roots": str(self.cfg.roots)})
+            return
+        if not self.cfg.entities or not self.cfg.entities.exists():
+            raise FileNotFoundError("步骤12 需要 --entities")
+        self._begin(sid)
+        opts = self.cfg.profile_opts()
+        out = self._step_dir(sid)
+        inputs = [self.cfg.entities]
+        extra = f"types={opts['types']}"
+        extra_fp = extra + "|" + self._fingerprint(sid)
+        if self._should_skip_cached(sid, inputs, extra):
+            self.log(f"[{sid}] cache hit → skip")
+            self._mark(sid, "ok", input_hash=inputs_hash(inputs, extra_fp), skipped=True)
+            self._ensure_roots()
+            return
+        ih = inputs_hash(inputs, extra_fp)
+        self._prepare_outdir(sid)
+        t0 = time.time()
+        code, _ = self._run_py(
+            sid,
+            STEP_SCRIPTS[sid],
+            ["-f", str(self.cfg.entities), "-o", str(out), "--types", opts["types"]],
+            timeout=3600,
+        )
+        if code != 0:
+            self._mark(sid, "failed", input_hash=ih, error=f"exit={code}", elapsed=time.time() - t0)
+            raise RuntimeError(f"step12 failed exit={code}")
+        self._mark(
+            sid,
+            "ok",
+            input_hash=ih,
+            elapsed=time.time() - t0,
+            outputs={"roots": str(out / "roots.txt"), "summary": str(out / "summary.json")},
+        )
+        self._ensure_roots()
+
+    def step_3(self) -> None:
+        sid = "3"
+        if not self._wanted(sid):
+            self.log(f"[{sid}] skipped (not wanted)")
+            return
+        self._begin(sid)
+        roots = self._ensure_roots()
+        opts = self.cfg.profile_opts()
+        out = self._step_dir(sid)
+        args = ["-f", str(roots), "-o", str(out)]
+        if opts.get("step3_resolve"):
+            args.append("--resolve")
+        if opts.get("step3_active"):
+            args.append("--active")
+        extra = " ".join(args)
+        extra_fp = extra + "|" + self._fingerprint(sid)
+        if self._should_skip_cached(sid, [roots], extra):
+            self.log(f"[{sid}] cache hit → skip")
+            self._mark(sid, "ok", input_hash=inputs_hash([roots], extra_fp), skipped=True)
+            return
+        ih = inputs_hash([roots], extra_fp)
+        self._prepare_outdir(sid)
+        t0 = time.time()
+        code, _ = self._run_py(sid, STEP_SCRIPTS[sid], args, timeout=5400)
+        status = self._status_from_run(sid, code)
+        if status == "failed":
+            self._mark(sid, "failed", input_hash=ih, error=f"exit={code}", elapsed=time.time() - t0)
+            if not self.cfg.keep_going:
+                raise RuntimeError(f"step3 failed exit={code}")
+            return
+        self._mark(
+            sid,
+            status,
+            input_hash=ih,
+            elapsed=time.time() - t0,
+            outputs={"subdomains": str(out / "subdomains.txt")},
+        )
+
+    def step_3b(self) -> None:
+        sid = "3b"
+        opts = self.cfg.profile_opts()
+        if not opts.get("step3b", True):
+            self.log(f"[{sid}] skipped (profile)")
+            self._mark(sid, "ok", skipped=True)
+            return
+        if not self._wanted(sid):
+            self.log(f"[{sid}] skipped (not wanted)")
+            return
+        self._begin(sid)
+        roots = self._ensure_roots()
+        out = self._step_dir(sid)
+        args = ["-f", str(roots), "-o", str(out), "--crawl-depth", str(opts.get("step3b_depth", 2))]
+        if opts.get("step3b_no_crawl"):
+            args.append("--no-crawl")
+        if opts.get("step3b_js", True):
+            args += [
+                "--max-js",
+                str(opts.get("step3b_max_js", 80)),
+                "--max-html",
+                str(opts.get("step3b_max_html", 40)),
+            ]
+        else:
+            args.append("--no-js-extract")
+        # 多根域文件：step3b 吃 -f domains
+        extra = " ".join(args)
+        extra_fp = extra + "|" + self._fingerprint(sid)
+        if self._should_skip_cached(sid, [roots], extra):
+            self.log(f"[{sid}] cache hit → skip")
+            self._mark(sid, "ok", input_hash=inputs_hash([roots], extra_fp), skipped=True)
+            return
+        ih = inputs_hash([roots], extra_fp)
+        self._prepare_outdir(sid)
+        t0 = time.time()
+        code, _ = self._run_py(sid, STEP_SCRIPTS[sid], args, timeout=7200)
+        status = self._status_from_run(sid, code)
+        if status == "failed":
+            self._mark(sid, "failed", input_hash=ih, error=f"exit={code}", elapsed=time.time() - t0)
+            if not self.cfg.keep_going:
+                raise RuntimeError(f"step3b failed exit={code}")
+            return
+        self._mark(
+            sid,
+            status,
+            input_hash=ih,
+            elapsed=time.time() - t0,
+            outputs={
+                "urls": str(out / "urls.txt"),
+                "hosts": str(out / "hosts_from_urljs.txt"),
+                "js_api_urls": str(out / "js_api_urls.txt"),
+                "js_hosts": str(out / "js_hosts.txt"),
+            },
+        )
+
+    def step_3b_js(self) -> None:
+        """步骤 3 完成后，用新主机首页 + 3b URL 再抽一轮 JS 接口/隐藏域。"""
+        sid = "3bjs"
+        opts = self.cfg.profile_opts()
+        if not opts.get("step3b", True) or not opts.get("step3b_js", True):
+            self.log(f"[{sid}] skipped (profile)")
+            self._mark(sid, "ok", skipped=True)
+            return
+        if not self._wanted(sid):
+            self.log(f"[{sid}] skipped (not wanted)")
+            return
+        self._begin(sid)
+        roots = self._ensure_roots()
+        out = self._step_dir("3b")
+        urls_file = out / "urls.txt"
+        hosts: list[str] = []
+        for src in (
+            self._step_dir("3") / "subdomains.txt",
+            out / "hosts_from_urljs.txt",
+            roots,
+        ):
+            hosts.extend(read_lines(src))
+        hosts = dedupe_hosts(hosts)
+        cap = int(opts.get("max_hosts", 200))
+        hosts = rank_hosts(hosts)[: max(cap, int(opts.get("step3b_max_html", 40)))]
+        host_file = self.merged / "_hosts_for_js.txt"
+        self.merged.mkdir(parents=True, exist_ok=True)
+        write_lines(host_file, hosts)
+        args = [
+            "-f",
+            str(roots),
+            "-o",
+            str(out),
+            "--js-only",
+            "--urls-file",
+            str(urls_file),
+            "--hosts-file",
+            str(host_file),
+            "--max-js",
+            str(opts.get("step3b_max_js", 80)),
+            "--max-html",
+            str(opts.get("step3b_max_html", 40)),
+        ]
+        extra = " ".join(args)
+        extra_fp = extra + "|" + self._fingerprint(sid)
+        inputs = [p for p in (roots, urls_file, host_file) if p.exists()]
+        if self._should_skip_cached(sid, inputs, extra):
+            self.log(f"[{sid}] cache hit → skip")
+            self._mark(sid, "ok", input_hash=inputs_hash(inputs, extra_fp), skipped=True)
+            return
+        ih = inputs_hash(inputs, extra_fp)
+        self._prepare_outdir(sid)
+        t0 = time.time()
+        code, _ = self._run_py(sid, STEP_SCRIPTS["3b"], args, timeout=3600)
+        status = self._status_from_run(sid, code)
+        if status == "failed":
+            self._mark(sid, "failed", input_hash=ih, error=f"exit={code}", elapsed=time.time() - t0)
+            if not self.cfg.keep_going:
+                raise RuntimeError(f"step3bjs failed exit={code}")
+            return
+        self._mark(
+            sid,
+            status,
+            input_hash=ih,
+            elapsed=time.time() - t0,
+            outputs={
+                "urls": str(out / "urls.txt"),
+                "hosts": str(out / "hosts_from_urljs.txt"),
+                "js_api_urls": str(out / "js_api_urls.txt"),
+                "js_hosts": str(out / "js_hosts.txt"),
+            },
+        )
+
+    def step_45(self) -> None:
+        sid = "45"
+        opts = self.cfg.profile_opts()
+        if not opts.get("step45", True):
+            self.log(f"[{sid}] skipped (profile)")
+            self._mark(sid, "ok", skipped=True)
+            return
+        if not self._wanted(sid):
+            self.log(f"[{sid}] skipped (not wanted)")
+            return
+        self._begin(sid)
+        roots = self._ensure_roots()
+        out = self._step_dir(sid)
+        hosts = self._step_dir("3") / "subdomains.txt"
+        args = ["-f", str(roots), "-o", str(out)]
+        if hosts.exists():
+            # 限制主机数避免 tlsx 过载
+            capped = self.merged / "_hosts_for_45.txt"
+            hs = dedupe_hosts(read_lines(hosts))[: int(opts.get("max_hosts", 200))]
+            write_lines(capped, hs)
+            args += ["--hosts", str(capped)]
+        if opts.get("step45_uncover"):
+            args.append("--uncover")
+        extra = " ".join(args)
+        extra_fp = extra + "|" + self._fingerprint(sid)
+        inputs = [roots] + ([hosts] if hosts.exists() else [])
+        if self._should_skip_cached(sid, inputs, extra):
+            self.log(f"[{sid}] cache hit → skip")
+            self._mark(sid, "ok", input_hash=inputs_hash(inputs, extra_fp), skipped=True)
+            return
+        ih = inputs_hash(inputs, extra_fp)
+        self._prepare_outdir(sid)
+        t0 = time.time()
+        code, _ = self._run_py(sid, STEP_SCRIPTS[sid], args, timeout=3600)
+        status = self._status_from_run(sid, code)
+        if status == "failed":
+            self._mark(sid, "failed", input_hash=ih, error=f"exit={code}", elapsed=time.time() - t0)
+            if not self.cfg.keep_going:
+                raise RuntimeError(f"step45 failed exit={code}")
+            return
+        self._mark(
+            sid,
+            status,
+            input_hash=ih,
+            elapsed=time.time() - t0,
+            outputs={"hosts": str(out / "hosts.txt"), "orgs": str(out / "orgs.txt")},
+        )
+
+    def step_merge(self) -> None:
+        sid = "merge"
+        if not self._wanted(sid) and not (self.cfg.only & {"6", "7"}):
+            # from_step 在 6 之后才跳过 merge；only 含 6 时仍要
+            if self.cfg.from_step and self.cfg.from_step in ("6", "7"):
+                pass
+            elif self.cfg.only and not (self.cfg.only & {"6", "7", "merge"}):
+                return
+        self._begin(sid)
+        self.merged.mkdir(parents=True, exist_ok=True)
+        roots = self._ensure_roots()
+        sources = [
+            roots,
+            self._step_dir("3") / "subdomains.txt",
+            self._step_dir("3b") / "hosts_from_urljs.txt",
+            self._step_dir("3b") / "js_hosts.txt",
+            self._step_dir("45") / "hosts.txt",
+        ]
+        existing = [p for p in sources if p.exists()]
+        host_pool = self.merged / "host_pool.txt"
+        stats = merge_host_files(existing, host_pool)
+        all_hosts = read_lines(host_pool)
+        write_lines(self.merged / "host_pool_all.txt", all_hosts)
+        opts = self.cfg.profile_opts()
+        js_api = read_lines(self._step_dir("3b") / "js_api_urls.txt")
+        js_hosts = read_lines(self._step_dir("3b") / "js_hosts.txt")
+        url_evidence = read_lines(self._step_dir("3b") / "urls.txt")
+        url_hosts = {h for h in (normalize_host(u) for u in url_evidence + js_api) if h}
+        url_hosts.update(h for h in (normalize_host(x) for x in js_hosts) if h)
+        ranked_hosts = rank_hosts(all_hosts, url_hosts=url_hosts)
+        cap = int(opts.get("max_hosts", 200))
+        hosts, dropped_hosts = cap_ranked(ranked_hosts, cap)
+        write_lines(host_pool, hosts)
+        write_lines(self.merged / "host_pool_truncated.txt", dropped_hosts)
+        stats["unique_all"] = len(all_hosts)
+        stats["unique_capped"] = len(hosts)
+        stats["truncated"] = len(dropped_hosts)
+        stats["truncate_reason"] = "max_hosts value-rank" if dropped_hosts else ""
+
+        # URL 池：业务路径优先，首页保底，静态资源最后；全局配额只在这里截一次
+        from common.rank import is_static_url
+
+        homes = [f"https://{h}/" for h in hosts]
+        interesting = [u for u in (js_api + url_evidence) if not is_static_url(u)]
+        static_urls = [u for u in url_evidence if is_static_url(u)]
+        ranked_paths = rank_urls(dedupe_urls(interesting))
+        ranked_static = rank_urls(dedupe_urls(static_urls))
+        url_cap = int(opts.get("max_urls", 200))
+        # 给首页留出席位，避免路径占满后步骤7只探静态/深层 URL
+        home_budget = min(len(homes), max(len(hosts), 0), url_cap)
+        path_budget = max(0, url_cap - home_budget)
+        ranked_urls = ranked_paths[:path_budget] + homes + ranked_paths[path_budget:] + ranked_static
+        ranked_urls = list(dict.fromkeys(ranked_urls))
+        capped_urls, dropped_urls = cap_ranked(ranked_urls, url_cap)
+        url_pool = self.merged / "url_pool.txt"
+        write_lines(url_pool, capped_urls)
+        write_lines(self.merged / "url_pool_all.txt", ranked_urls)
+        write_lines(self.merged / "url_pool_truncated.txt", dropped_urls)
+
+        merge_meta = {
+            "status": "ok",
+            "hosts": stats,
+            "urls": {
+                "unique_all": len(ranked_urls),
+                "unique_capped": len(capped_urls),
+                "truncated": len(dropped_urls),
+                "from_3b": len(url_evidence),
+                "from_js_api": len(js_api),
+                "from_js_hosts": len(js_hosts),
+            },
+            "updated_at": utc_now(),
+        }
+        (self.merged / "merge.json").write_text(
+            json.dumps(merge_meta, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        self.state["artifacts"]["host_pool"] = str(host_pool)
+        self.state["artifacts"]["url_pool"] = str(url_pool)
+        self._mark(
+            sid,
+            "ok",
+            outputs={"host_pool": str(host_pool), "url_pool": str(url_pool)},
+        )
+        self.log(f"[merge] hosts={len(hosts)} urls={len(capped_urls)} sources={list(stats['sources'])}")
+
+    def step_6(self) -> None:
+        sid = "6"
+        if not self._wanted(sid):
+            self.log(f"[{sid}] skipped (not wanted)")
+            return
+        self._begin(sid)
+        opts = self.cfg.profile_opts()
+        host_pool = self.merged / "host_pool.txt"
+        if not host_pool.exists():
+            self.step_merge()
+        out = self._step_dir(sid)
+        args = [
+            "-f",
+            str(host_pool),
+            "-o",
+            str(out),
+            "--profile",
+            str(opts.get("step6_profile", "classify")),
+            "--max-hosts",
+            str(opts.get("max_hosts", 200)),
+            "--httpx",
+        ]
+        resolved = self._step_dir("3") / "resolved.jsonl"
+        if resolved.exists() and resolved.stat().st_size > 0:
+            args += ["--dnsx-jsonl", str(resolved)]
+        extra = " ".join(args)
+        extra_fp = extra + "|" + self._fingerprint(sid)
+        if self._should_skip_cached(sid, [host_pool], extra):
+            self.log(f"[{sid}] cache hit → skip")
+            self._mark(sid, "ok", input_hash=inputs_hash([host_pool], extra_fp), skipped=True)
+            return
+        ih = inputs_hash([host_pool], extra_fp)
+        self._prepare_outdir(sid)
+        t0 = time.time()
+        code, _ = self._run_py(sid, STEP_SCRIPTS[sid], args, timeout=7200)
+        status = self._status_from_run(sid, code)
+        if status == "failed":
+            self._mark(sid, "failed", input_hash=ih, error=f"exit={code}", elapsed=time.time() - t0)
+            if not self.cfg.keep_going:
+                raise RuntimeError(f"step6 failed exit={code}")
+            return
+        live = out / "live_urls.txt"
+        if live.exists():
+            url_pool = self.merged / "url_pool.txt"
+            host_pool = self.merged / "host_pool.txt"
+            homes = [f"https://{h}/" for h in read_lines(host_pool)]
+            ranked = rank_urls(dedupe_urls(read_lines(url_pool) + read_lines(live)))
+            url_cap = int(opts.get("max_urls", 200))
+            home_budget = min(len(homes), url_cap)
+            path_budget = max(0, url_cap - home_budget)
+            merged_ranked = ranked[:path_budget] + homes + ranked[path_budget:]
+            merged_ranked = list(dict.fromkeys(merged_ranked))
+            kept, dropped = cap_ranked(merged_ranked, url_cap)
+            write_lines(url_pool, kept)
+            if dropped:
+                prev = read_lines(self.merged / "url_pool_truncated.txt")
+                write_lines(self.merged / "url_pool_truncated.txt", prev + dropped)
+        self._mark(
+            sid,
+            status,
+            input_hash=ih,
+            elapsed=time.time() - t0,
+            outputs={
+                "live_urls": str(out / "live_urls.txt"),
+                "ip_classify": str(out / "ip_classify.json"),
+                "summary": str(out / "summary.json"),
+            },
+        )
+
+    def step_7(self) -> None:
+        sid = "7"
+        if not self._wanted(sid):
+            self.log(f"[{sid}] skipped (not wanted)")
+            return
+        self._begin(sid)
+        opts = self.cfg.profile_opts()
+        max_urls = int(opts.get("max_urls", 200))
+        targets: Path | None = None
+        if self.cfg.targets and self.cfg.targets.exists():
+            raw = read_lines(self.cfg.targets)
+            kept, dropped = cap_ranked(rank_urls(dedupe_urls(raw) or raw), max_urls)
+            targets = self.merged / "_step7_targets.txt"
+            write_lines(targets, kept)
+            if dropped:
+                write_lines(self.merged / "step7_truncated.txt", dropped)
+        else:
+            url_pool = self.merged / "url_pool.txt"
+            host_pool = self.merged / "host_pool.txt"
+            urls = read_lines(url_pool)
+            # url_pool 为主，主机首页仅在配额未满时补充
+            if len(urls) < max_urls:
+                have = {normalize_host(u) for u in urls}
+                for h in read_lines(host_pool):
+                    if h not in have:
+                        urls.append(f"https://{h}/")
+                        have.add(h)
+                    if len(urls) >= max_urls:
+                        break
+            kept, dropped = cap_ranked(rank_urls(dedupe_urls(urls)), max_urls)
+            targets = self.merged / "_step7_targets.txt"
+            write_lines(targets, kept)
+            if dropped:
+                write_lines(self.merged / "step7_truncated.txt", dropped)
+        if not targets or not targets.exists() or not read_lines(targets):
+            raise FileNotFoundError("步骤7 无输入：请先跑 merge/6，或传 --targets")
+        out = self._step_dir(sid)
+        args = [
+            "-f",
+            str(targets),
+            "-o",
+            str(out),
+            "--max-targets",
+            str(max_urls),
+            "--rate-limit",
+            "40",
+        ]
+        if opts.get("step7_ehole"):
+            args.append("--ehole-gap")
+        if opts.get("step7_favicon"):
+            args.append("--favicon-group")
+        extra = " ".join(args)
+        extra_fp = extra + "|" + self._fingerprint(sid)
+        if self._should_skip_cached(sid, [targets], extra):
+            self.log(f"[{sid}] cache hit → skip")
+            self._mark(sid, "ok", input_hash=inputs_hash([targets], extra_fp), skipped=True)
+            return
+        ih = inputs_hash([targets], extra_fp)
+        self._prepare_outdir(sid)
+        sidecar = self.outdir / "step_7_http"
+        if sidecar.exists():
+            shutil.rmtree(sidecar, ignore_errors=True)
+        t0 = time.time()
+        code, _ = self._run_py(sid, STEP_SCRIPTS[sid], args, timeout=7200)
+        status = self._status_from_run(sid, code)
+        summary = self._read_step_summary(sid)
+        cons = summary.get("consistency") or {}
+        if cons and not all(bool(v) for v in cons.values()):
+            status = "failed"
+        if status == "failed":
+            self._mark(sid, "failed", input_hash=ih, error=f"exit={code}", elapsed=time.time() - t0)
+            if not self.cfg.keep_going:
+                raise RuntimeError(f"step7 failed exit={code}")
+            return
+        self._mark(
+            sid,
+            status,
+            input_hash=ih,
+            elapsed=time.time() - t0,
+            outputs={
+                "classify": str(out / "classify.json"),
+                "summary": str(out / "summary.json"),
+                "buckets": str(out / "buckets"),
+            },
+        )
+
+    def run(self) -> dict[str, Any]:
+        self.outdir.mkdir(parents=True, exist_ok=True)
+        self.log(
+            f"[pipeline] profile={self.cfg.profile} out={self.outdir} "
+            f"force={self.cfg.force} dry_run={self.cfg.dry_run}"
+        )
+        self._save()
+        try:
+            # Wave 1
+            if self._wanted("12") or (self.cfg.entities and not self.cfg.roots):
+                self.step_12()
+            else:
+                self._ensure_roots()
+
+            # Wave 2: 3 ∥ 3b
+            jobs = []
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                if self._wanted("3"):
+                    jobs.append(pool.submit(self._safe, "3", self.step_3))
+                if self._wanted("3b"):
+                    jobs.append(pool.submit(self._safe, "3b", self.step_3b))
+                errors: list[str] = []
+                for fut in as_completed(jobs):
+                    err = fut.result()
+                    if err:
+                        errors.append(err)
+                if errors and not self.cfg.keep_going:
+                    raise RuntimeError("; ".join(errors))
+
+            # Wave 2.5: 步骤3 新主机上的 JS 接口/隐藏域
+            if self._wanted("3bjs"):
+                self.step_3b_js()
+
+            # Wave 3
+            if self._wanted("45"):
+                self.step_45()
+
+            # Wave 4 merge
+            self.step_merge()
+
+            # Wave 5–6
+            if self._wanted("6"):
+                self.step_6()
+            if self._wanted("7"):
+                self.step_7()
+
+            statuses = [str((v or {}).get("status") or "ok") for v in (self.state.get("steps") or {}).values()]
+            if any(s == "failed" for s in statuses):
+                self.state["status"] = "failed"
+            elif any(s == "degraded" for s in statuses):
+                self.state["status"] = "degraded"
+            else:
+                self.state["status"] = "ok"
+            self.state["finished_at"] = utc_now()
+            try:
+                diff = write_snapshot_and_diff(self.outdir, self.outdir.parent)
+                self.state["asset_diff"] = {
+                    "score": diff.get("score"),
+                    "hosts_added": (diff.get("hosts") or {}).get("added_count"),
+                    "live_added": (diff.get("live_urls") or {}).get("added_count"),
+                }
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"[snapshot] skip: {exc}")
+            self._write_summary()
+            self._save()
+            self.log(f"[pipeline] done status={self.state['status']}")
+            return self.state
+        except Exception as exc:  # noqa: BLE001
+            self.state["status"] = "failed"
+            self.state["error"] = str(exc)
+            self.state["finished_at"] = utc_now()
+            self._write_summary()
+            self._save()
+            self.log(f"[pipeline] FAILED: {exc}")
+            raise
+
+    def _safe(self, sid: str, fn: Callable[[], None]) -> str | None:
+        try:
+            fn()
+            return None
+        except Exception as exc:  # noqa: BLE001
+            return f"{sid}: {exc}"
+
+    def _write_summary(self) -> None:
+        summary = {
+            "step": "8",
+            "profile": self.cfg.profile,
+            "status": self.state.get("status"),
+            "started_at": self.state.get("started_at"),
+            "finished_at": self.state.get("finished_at"),
+            "steps": self.state.get("steps"),
+            "artifacts": self.state.get("artifacts"),
+            "error": self.state.get("error"),
+            "pipeline_version": PIPELINE_VERSION,
+            "asset_diff": self.state.get("asset_diff"),
+            "heuristics": [
+                "step3 ∥ step3b after roots",
+                "step3bjs extracts JS APIs/hosts after subdomains",
+                "merge ranks then caps once; JS APIs preferred in url_pool",
+                "url_pool (3b paths + JS APIs) feeds step7",
+                "fake-IP filtered; DoH fallback",
+                "degraded/failed source health bubbles up",
+                "input_hash includes script/config fingerprint",
+            ],
+        }
+        (self.outdir / "summary.json").write_text(
+            json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+
+
+def parse_args(argv: list[str] | None = None) -> RunConfig:
+    ap = argparse.ArgumentParser(description="步骤8：编排 1–7")
+    ap.add_argument("-o", "--outdir", type=Path, required=True)
+    ap.add_argument("--entities", type=Path, help="主体全称文件 → 步骤12")
+    ap.add_argument("--roots", type=Path, help="已有根域，跳过步骤12")
+    ap.add_argument(
+        "--profile",
+        choices=tuple(PROFILES),
+        default="standard",
+        help="quick / standard / deep",
+    )
+    ap.add_argument("--force", action="store_true", help="忽略缓存强制重跑")
+    ap.add_argument("--keep-going", action="store_true", help="单步失败继续")
+    ap.add_argument("--only", default="", help="只跑这些步骤，逗号分隔：12,3,3b,3bjs,45,6,7")
+    ap.add_argument("--skip", default="", help="跳过步骤，逗号分隔")
+    ap.add_argument("--from-step", default=None, help="从某步开始（含）")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--max-hosts", type=int, default=None)
+    ap.add_argument("--max-urls", type=int, default=None)
+    ap.add_argument("--targets", type=Path, help="步骤7 直接输入 URL/主机列表")
+    args = ap.parse_args(argv)
+    only = {x.strip() for x in args.only.split(",") if x.strip()}
+    skip = {x.strip() for x in args.skip.split(",") if x.strip()}
+    return RunConfig(
+        outdir=args.outdir,
+        profile=args.profile,
+        entities=args.entities,
+        roots=args.roots,
+        force=args.force,
+        keep_going=args.keep_going,
+        only=only,
+        skip=skip,
+        from_step=args.from_step,
+        dry_run=args.dry_run,
+        max_hosts=args.max_hosts,
+        max_urls=args.max_urls,
+        targets=args.targets,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    cfg = parse_args(argv)
+    if not cfg.entities and not cfg.roots:
+        print("需要 --entities 或 --roots", file=sys.stderr)
+        return 2
+    try:
+        Pipeline(cfg).run()
+        return 0
+    except Exception as exc:  # noqa: BLE001
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

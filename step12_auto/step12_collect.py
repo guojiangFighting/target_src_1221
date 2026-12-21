@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -31,8 +32,14 @@ from typing import Any
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent
+WORKSPACE = ROOT.parent
+if str(WORKSPACE) not in sys.path:
+    sys.path.insert(0, str(WORKSPACE))
+
+from common.bins import which_tool  # noqa: E402
+
 BIN = ROOT / "bin"
-DEFAULT_ICPCLI = BIN / "icpcli.exe"
+DEFAULT_ICPCLI = which_tool("icpcli", BIN) or (BIN / "icpcli")
 DEFAULT_CFG = BIN / "icpcli-config.yml"
 DEFAULT_STATE = ROOT / ".icp_rate_state.json"
 TYPES = ("web", "app", "mapp", "kapp")
@@ -113,10 +120,26 @@ class RateGate:
             return {"last_request_at": 0.0, "last_block_at": 0.0, "last_block_msg": ""}
 
     def _save(self) -> None:
+        """原子写；Windows 上多进程同时写同一 state 会 WinError 32，加重试。"""
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(self.state, ensure_ascii=False, indent=2)
         tmp = self.state_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.state, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(self.state_path)
+        last_err: Exception | None = None
+        for attempt in range(10):
+            try:
+                tmp.write_text(payload, encoding="utf-8")
+                os.replace(tmp, self.state_path)
+                return
+            except OSError as exc:
+                last_err = exc
+                # WinError 32：文件被另一跑次占用
+                time.sleep(0.08 * (attempt + 1))
+        try:
+            self.state_path.write_text(payload, encoding="utf-8")
+        except OSError:
+            if last_err:
+                raise last_err
+            raise
 
     def _sleep_needed(self, needed: float, reason: str) -> None:
         if needed <= 0:

@@ -1,0 +1,746 @@
+{
+  "scope": "步骤4-5：证书组织名回捞 + 网络空间测绘（不含步骤3被动子域主干、不含步骤6纯端口扫描）",
+  "probe": {
+    "domain": "huolala.cn",
+    "org_hints": [
+      "货拉拉",
+      "Huolala",
+      "Lalamove",
+      "深圳市顺丰同城科技有限公司"
+    ],
+    "query_examples": {
+      "fofa_domain": "domain=\"huolala.cn\"",
+      "fofa_cert": "cert=\"Huolala\" || cert=\"货拉拉\"",
+      "shodan_ssl": "ssl:\"huolala.cn\"",
+      "crtsh": "%.huolala.cn"
+    }
+  },
+  "roles": {
+    "mapping_B": "多测绘引擎统一出口（B类主干候选）",
+    "mapping_A": "单测绘平台客户端（A类）",
+    "ct_A": "证书透明度/证书库查询（A类，查库不打目标）",
+    "tls_live": "主动抓目标TLS/SAN（与CT互补）",
+    "cert_graph": "证书SAN图扩展/关联域名",
+    "favicon_hash": "图标哈希回测绘",
+    "asn_net": "ASN/网段/组织名侧车（证书组织名邻近）",
+    "overlap_subdomain": "子域工具内嵌测绘/证书源（与专用测绘重叠）",
+    "platform": "综合平台含测绘模块（验证模块角色，不整装为步骤4-5）",
+    "gui_plugin": "GUI/浏览器插件（难CLI自动化）"
+  },
+  "tools": [
+    {
+      "id": 1,
+      "repo": "projectdiscovery/uncover",
+      "role": "mapping_B",
+      "stars": 3137,
+      "why": "FOFA/Hunter/Quake/Shodan/Censys/ZoomEye等统一CLI"
+    },
+    {
+      "id": 2,
+      "repo": "youmulijiang/octox",
+      "role": "mapping_B",
+      "stars": 0,
+      "why": "多引擎聚合+公共语法翻译+证书序列号辅助"
+    },
+    {
+      "id": 3,
+      "repo": "Kento-Sec/AsamF",
+      "role": "mapping_B",
+      "stars": 601,
+      "why": "FOFA/Quake/Hunter/ZoomEye/Shodan聚合"
+    },
+    {
+      "id": 4,
+      "repo": "ExpLangcn/InfoSearchAll",
+      "role": "mapping_B",
+      "stars": 276,
+      "why": "多测绘合并导出"
+    },
+    {
+      "id": 5,
+      "repo": "SleepingBag945/dddd",
+      "role": "mapping_B",
+      "stars": 1949,
+      "why": "从Hunter/FOFA拉目标再收集"
+    },
+    {
+      "id": 6,
+      "repo": "burpheart/koko-moni",
+      "role": "mapping_B",
+      "stars": 458,
+      "why": "定时拉FOFA/Hunter/Quake/ZoomEye（时间维）"
+    },
+    {
+      "id": 7,
+      "repo": "s7ckTeam/Glass",
+      "role": "mapping_B",
+      "stars": 1009,
+      "why": "指纹+FOFA/ZoomEye/Shodan查询"
+    },
+    {
+      "id": 8,
+      "repo": "dark-kingA/superSearchPlus",
+      "role": "gui_plugin",
+      "stars": 1434,
+      "why": "浏览器插件聚合测绘"
+    },
+    {
+      "id": 9,
+      "repo": "10cks/fofaEX",
+      "role": "mapping_B",
+      "stars": 0,
+      "why": "FOFA为主可导入鹰图夸克"
+    },
+    {
+      "id": 10,
+      "repo": "thinkoaa/Deadpool",
+      "role": "mapping_B",
+      "stars": 743,
+      "why": "测绘相关聚合"
+    },
+    {
+      "id": 11,
+      "repo": "ffffffff0x/ones",
+      "role": "platform",
+      "stars": 185,
+      "why": "红队工具集含测绘入口"
+    },
+    {
+      "id": 12,
+      "repo": "knownsec/ZoomEye-python",
+      "role": "mapping_A",
+      "stars": 574,
+      "why": "ZoomEye官方Python客户端"
+    },
+    {
+      "id": 13,
+      "repo": "fofapro/fofa-py",
+      "role": "mapping_A",
+      "stars": 0,
+      "why": "FOFA 官方 Python SDK",
+      "replaced_from": "FofaInfo/PythonSDK"
+    },
+    {
+      "id": 14,
+      "repo": "FofaInfo/GoFOFA",
+      "role": "mapping_A",
+      "stars": 0,
+      "why": "FOFA Go客户端"
+    },
+    {
+      "id": 15,
+      "repo": "RuoJi6/fofa_quake_hunter_mcp",
+      "role": "mapping_B",
+      "stars": 0,
+      "why": "FOFA/Quake/Hunter/DayDayMap MCP 聚合",
+      "replaced_from": "uubreak/fofamap"
+    },
+    {
+      "id": 16,
+      "repo": "fofapro/fofa-java",
+      "role": "mapping_A",
+      "stars": 0,
+      "why": "FOFA Java SDK（原 fofa_viewer 仓失效）",
+      "replaced_from": "fofapro/fofa-java"
+    },
+    {
+      "id": 17,
+      "repo": "FofaInfo/Awesome-FOFA",
+      "role": "mapping_A",
+      "stars": 0,
+      "why": "FOFA 生态/语法与工具索引",
+      "replaced_from": "Excis3/fofa-helper"
+    },
+    {
+      "id": 18,
+      "repo": "zoomeye-ai/zoomeye-python",
+      "role": "mapping_A",
+      "stars": 0,
+      "why": "ZoomEye 新版 Python 客户端",
+      "replaced_from": "shodan-public/shodan-python"
+    },
+    {
+      "id": 19,
+      "repo": "achillean/shodan-python",
+      "role": "mapping_A",
+      "stars": 0,
+      "why": "历史Shodan Python客户端"
+    },
+    {
+      "id": 20,
+      "repo": "censys/censys-python",
+      "role": "mapping_A",
+      "stars": 0,
+      "why": "Censys官方SDK"
+    },
+    {
+      "id": 21,
+      "repo": "Explorer1092/quake_sdk",
+      "role": "mapping_A",
+      "stars": 0,
+      "why": "Quake Python SDK",
+      "replaced_from": "360quake/quake_python_sdk"
+    },
+    {
+      "id": 22,
+      "repo": "SpenserCai/Hunter-SDK",
+      "role": "mapping_A",
+      "stars": 0,
+      "why": "奇安信 Hunter SDK",
+      "replaced_from": "SafeCyberDefense/HunterSDK"
+    },
+    {
+      "id": 23,
+      "repo": "ThreatBook/x_python_sdk",
+      "role": "mapping_A",
+      "stars": 0,
+      "why": "微步 X 情报 Python SDK",
+      "replaced_from": "ThreatBook/x_sdk_python"
+    },
+    {
+      "id": 24,
+      "repo": "binaryedgeio/python-sdk",
+      "role": "mapping_A",
+      "stars": 0,
+      "why": "BinaryEdge Python SDK",
+      "replaced_from": "BinaryEdge/binaryedge"
+    },
+    {
+      "id": 25,
+      "repo": "netlas-io/netlas-python",
+      "role": "mapping_A",
+      "stars": 0,
+      "why": "Netlas SDK"
+    },
+    {
+      "id": 26,
+      "repo": "CriminalIPInc/Python-SDK",
+      "role": "mapping_A",
+      "stars": 0,
+      "why": "CriminalIP Python SDK",
+      "replaced_from": "criminalip/CIP-Python-SDK"
+    },
+    {
+      "id": 27,
+      "repo": "onyphe/pyonyphe",
+      "role": "mapping_A",
+      "stars": 0,
+      "why": "Onyphe客户端"
+    },
+    {
+      "id": 28,
+      "repo": "GreyNoise-Intelligence/pygreynoise",
+      "role": "mapping_A",
+      "stars": 0,
+      "why": "GreyNoise客户端"
+    },
+    {
+      "id": 29,
+      "repo": "fullhuntio/python",
+      "role": "mapping_A",
+      "stars": 0,
+      "why": "FullHunt Python 客户端",
+      "replaced_from": "fullhunt/fullhunt-python"
+    },
+    {
+      "id": 30,
+      "repo": "SecurityTrails/github-action",
+      "role": "mapping_A",
+      "stars": 0,
+      "why": "SecurityTrails 相关集成（需 key）",
+      "replaced_from": "SecurityTXT/securitytxt-python"
+    },
+    {
+      "id": 31,
+      "repo": "UnaPibaGeek/ctfr",
+      "role": "ct_A",
+      "stars": 2142,
+      "why": "仅crt.sh"
+    },
+    {
+      "id": 32,
+      "repo": "christophetd/censys-subdomain-finder",
+      "role": "ct_A",
+      "stars": 857,
+      "why": "Censys证书子域"
+    },
+    {
+      "id": 33,
+      "repo": "SSLMate/certspotter",
+      "role": "ct_A",
+      "stars": 1205,
+      "why": "CertSpotter CT监控"
+    },
+    {
+      "id": 34,
+      "repo": "crtsh/ct_monitor",
+      "role": "ct_A",
+      "stars": 493,
+      "why": "crt.sh监控"
+    },
+    {
+      "id": 35,
+      "repo": "az7rb/crt.sh",
+      "role": "ct_A",
+      "stars": 492,
+      "why": "crt.sh脚本封装"
+    },
+    {
+      "id": 36,
+      "repo": "chris408/ct-exposer",
+      "role": "ct_A",
+      "stars": 486,
+      "why": "CT暴露子域"
+    },
+    {
+      "id": 37,
+      "repo": "CaliDog/certstream",
+      "role": "ct_A",
+      "stars": 0,
+      "why": "实时CT流客户端"
+    },
+    {
+      "id": 38,
+      "repo": "CaliDog/certstream-server",
+      "role": "ct_A",
+      "stars": 366,
+      "why": "CT流服务端"
+    },
+    {
+      "id": 39,
+      "repo": "google/certificate-transparency-go",
+      "role": "ct_A",
+      "stars": 1224,
+      "why": "CT协议库/工具"
+    },
+    {
+      "id": 40,
+      "repo": "google/certificate-transparency",
+      "role": "ct_A",
+      "stars": 885,
+      "why": "CT参考实现"
+    },
+    {
+      "id": 41,
+      "repo": "FiloSottile/sunlight",
+      "role": "ct_A",
+      "stars": 330,
+      "why": "现代CT日志"
+    },
+    {
+      "id": 42,
+      "repo": "internetwache/CT_subdomains",
+      "role": "ct_A",
+      "stars": 348,
+      "why": "CT子域数据集思路"
+    },
+    {
+      "id": 43,
+      "repo": "yassineaboukir/sublert",
+      "role": "ct_A",
+      "stars": 1036,
+      "why": "CertSpotter监控告警"
+    },
+    {
+      "id": 44,
+      "repo": "eth0izzle/bucket-stream",
+      "role": "ct_A",
+      "stars": 1821,
+      "why": "CT流挖S3；边缘相关"
+    },
+    {
+      "id": 45,
+      "repo": "lanrat/certgraph",
+      "role": "cert_graph",
+      "stars": 0,
+      "why": "证书SAN图扩展 crtsh/http/censys"
+    },
+    {
+      "id": 46,
+      "repo": "projectdiscovery/tlsx",
+      "role": "tls_live",
+      "stars": 1177,
+      "why": "主动抓SAN/CN/组织名"
+    },
+    {
+      "id": 47,
+      "repo": "Matty9191/ssl-cert-check",
+      "role": "tls_live",
+      "stars": 0,
+      "why": "SSL 证书检查脚本",
+      "replaced_from": "nabheet/ssl-cert-check"
+    },
+    {
+      "id": 48,
+      "repo": "drwetter/testssl.sh",
+      "role": "tls_live",
+      "stars": 0,
+      "why": "TLS深度检测；可抽证书字段"
+    },
+    {
+      "id": 49,
+      "repo": "rbsec/sslscan",
+      "role": "tls_live",
+      "stars": 0,
+      "why": "SSL扫描抽证书"
+    },
+    {
+      "id": 50,
+      "repo": "nabla-c0d3/sslyze",
+      "role": "tls_live",
+      "stars": 0,
+      "why": "Python TLS扫描"
+    },
+    {
+      "id": 51,
+      "repo": "devanshbatham/FavFreak",
+      "role": "favicon_hash",
+      "stars": 1323,
+      "why": "favicon哈希聚类→测绘回查"
+    },
+    {
+      "id": 52,
+      "repo": "pielco11/fav-up",
+      "role": "favicon_hash",
+      "stars": 0,
+      "why": "favicon→Shodan"
+    },
+    {
+      "id": 53,
+      "repo": "FofaInfo/fofa-api",
+      "role": "mapping_A",
+      "stars": 0,
+      "why": "FOFA API 相关仓库",
+      "replaced_from": "mdsecresearch/Abraham"
+    },
+    {
+      "id": 54,
+      "repo": "j3ssie/metabigor",
+      "role": "asn_net",
+      "stars": 1882,
+      "why": "ASN/证书/相关网段少依赖key"
+    },
+    {
+      "id": 55,
+      "repo": "projectdiscovery/asnmap",
+      "role": "asn_net",
+      "stars": 1165,
+      "why": "组织/ASN/IP网段"
+    },
+    {
+      "id": 56,
+      "repo": "projectdiscovery/cdncheck",
+      "role": "asn_net",
+      "stars": 1003,
+      "why": "CDN/WAF判定（证书回捞后裁剪）"
+    },
+    {
+      "id": 57,
+      "repo": "projectdiscovery/cloudlist",
+      "role": "asn_net",
+      "stars": 1064,
+      "why": "云API列资产；需云凭证"
+    },
+    {
+      "id": 58,
+      "repo": "projectdiscovery/chaos-client",
+      "role": "ct_A",
+      "stars": 900,
+      "why": "Chaos数据集；与CT不同但同属被动库"
+    },
+    {
+      "id": 59,
+      "repo": "SpiderLabs/HostHunter",
+      "role": "asn_net",
+      "stars": 1182,
+      "why": "IP反查主机名OSINT"
+    },
+    {
+      "id": 60,
+      "repo": "laramies/theHarvester",
+      "role": "overlap_subdomain",
+      "stars": 18634,
+      "why": "内嵌FOFA/Shodan/证书模块"
+    },
+    {
+      "id": 61,
+      "repo": "owasp-amass/amass",
+      "role": "overlap_subdomain",
+      "stars": 15631,
+      "why": "被动源含CT/部分测绘"
+    },
+    {
+      "id": 62,
+      "repo": "projectdiscovery/subfinder",
+      "role": "overlap_subdomain",
+      "stars": 14974,
+      "why": "被动源可开FOFA等；步骤3已分工"
+    },
+    {
+      "id": 63,
+      "repo": "shmilylty/OneForAll",
+      "role": "overlap_subdomain",
+      "stars": 10178,
+      "why": "证书+情报源重叠"
+    },
+    {
+      "id": 64,
+      "repo": "blacklanternsecurity/bbot",
+      "role": "overlap_subdomain",
+      "stars": 11599,
+      "why": "模块化含证书/情报"
+    },
+    {
+      "id": 65,
+      "repo": "Findomain/Findomain",
+      "role": "overlap_subdomain",
+      "stars": 3856,
+      "why": "被动含证书类源"
+    },
+    {
+      "id": 66,
+      "repo": "tomnomnom/assetfinder",
+      "role": "overlap_subdomain",
+      "stars": 3731,
+      "why": "CertSpotter/crt.sh等"
+    },
+    {
+      "id": 67,
+      "repo": "aboul3la/Sublist3r",
+      "role": "overlap_subdomain",
+      "stars": 11108,
+      "why": "含证书/搜索"
+    },
+    {
+      "id": 68,
+      "repo": "guelfoweb/knockpy",
+      "role": "overlap_subdomain",
+      "stars": 4213,
+      "why": "证书被动"
+    },
+    {
+      "id": 69,
+      "repo": "screetsec/Sudomy",
+      "role": "overlap_subdomain",
+      "stars": 2449,
+      "why": "被动+Shodan参考"
+    },
+    {
+      "id": 70,
+      "repo": "LangziFun/LangSrcCurise",
+      "role": "overlap_subdomain",
+      "stars": 1285,
+      "why": "crt.sh/CertSpotter/Entrust等"
+    },
+    {
+      "id": 71,
+      "repo": "Autumn-27/ScopeSentry",
+      "role": "platform",
+      "stars": 2891,
+      "why": "平台含测绘模块"
+    },
+    {
+      "id": 72,
+      "repo": "Aabyss-Team/ARL",
+      "role": "platform",
+      "stars": 2128,
+      "why": "灯塔资产平台"
+    },
+    {
+      "id": 73,
+      "repo": "hanc00l/nemo_go",
+      "role": "platform",
+      "stars": 2115,
+      "why": "平台化资产"
+    },
+    {
+      "id": 74,
+      "repo": "TideSec/TscanPlus",
+      "role": "platform",
+      "stars": 4566,
+      "why": "资产发现平台"
+    },
+    {
+      "id": 75,
+      "repo": "0x727/ShuiZe_0x727",
+      "role": "platform",
+      "stars": 4024,
+      "why": "一条龙含测绘线索"
+    },
+    {
+      "id": 76,
+      "repo": "yogeshojha/rengine",
+      "role": "platform",
+      "stars": 8994,
+      "why": "侦察平台流水线"
+    },
+    {
+      "id": 77,
+      "repo": "six2dez/reconftw",
+      "role": "platform",
+      "stars": 8460,
+      "why": "脚本编排含OSINT"
+    },
+    {
+      "id": 78,
+      "repo": "wgpsec/DBJ",
+      "role": "platform",
+      "stars": 912,
+      "why": "组织/Whois/ICP/FOFA/证书"
+    },
+    {
+      "id": 79,
+      "repo": "CTF-MissFeng/bayonet",
+      "role": "platform",
+      "stars": 1523,
+      "why": "SRC资产库"
+    },
+    {
+      "id": 80,
+      "repo": "TideSec/Mars",
+      "role": "platform",
+      "stars": 1381,
+      "why": "资产发现与变更"
+    },
+    {
+      "id": 81,
+      "repo": "bit4woo/domain_hunter_pro",
+      "role": "gui_plugin",
+      "stars": 2155,
+      "why": "Burp插件资产收集"
+    },
+    {
+      "id": 82,
+      "repo": "bit4woo/domain_hunter",
+      "role": "gui_plugin",
+      "stars": 672,
+      "why": "Burp插件"
+    },
+    {
+      "id": 83,
+      "repo": "EdgeSecurityTeam/EHole",
+      "role": "platform",
+      "stars": 3521,
+      "why": "指纹为主；测绘邻近后续"
+    },
+    {
+      "id": 84,
+      "repo": "zhzyker/dismap",
+      "role": "platform",
+      "stars": 2160,
+      "why": "指纹识别"
+    },
+    {
+      "id": 85,
+      "repo": "projectdiscovery/httpx",
+      "role": "tls_live",
+      "stars": 10743,
+      "why": "HTTP探测可带TLS字段；证书组织名抽取辅助"
+    },
+    {
+      "id": 86,
+      "repo": "chiasmod0n/chiasmodon",
+      "role": "asn_net",
+      "stars": 706,
+      "why": "域名OSINT关联"
+    },
+    {
+      "id": 87,
+      "repo": "RevoltSecurities/Subdominator",
+      "role": "overlap_subdomain",
+      "stars": 815,
+      "why": "被动子域含证书源"
+    },
+    {
+      "id": 88,
+      "repo": "jonluca/anubis",
+      "role": "overlap_subdomain",
+      "stars": 1385,
+      "why": "被动含证书数据集"
+    },
+    {
+      "id": 89,
+      "repo": "FeeiCN/ESD",
+      "role": "overlap_subdomain",
+      "stars": 1063,
+      "why": "多源子域"
+    },
+    {
+      "id": 90,
+      "repo": "m8sec/subscraper",
+      "role": "overlap_subdomain",
+      "stars": 983,
+      "why": "被动枚举"
+    },
+    {
+      "id": 91,
+      "repo": "gwen001/github-subdomains",
+      "role": "overlap_subdomain",
+      "stars": 877,
+      "why": "GitHub代码域；与测绘正交可外冗"
+    },
+    {
+      "id": 92,
+      "repo": "edoardottt/csprecon",
+      "role": "overlap_subdomain",
+      "stars": 575,
+      "why": "CSP发现关联域"
+    },
+    {
+      "id": 93,
+      "repo": "fasnow/fine",
+      "role": "platform",
+      "stars": 1400,
+      "why": "测绘+ICP+股权"
+    },
+    {
+      "id": 94,
+      "repo": "M0nster3/OneLong",
+      "role": "platform",
+      "stars": 379,
+      "why": "信息收集一条龙"
+    },
+    {
+      "id": 95,
+      "repo": "komomon/Komo",
+      "role": "platform",
+      "stars": 566,
+      "why": "综合收集"
+    },
+    {
+      "id": 96,
+      "repo": "kracer127/SiteScan",
+      "role": "platform",
+      "stars": 424,
+      "why": "历史解析/备案/CDN"
+    },
+    {
+      "id": 97,
+      "repo": "yyhuni/xingrin",
+      "role": "platform",
+      "stars": 680,
+      "why": "攻击面管理"
+    },
+    {
+      "id": 98,
+      "repo": "SiJiDo/H",
+      "role": "platform",
+      "stars": 867,
+      "why": "资产管理平台"
+    },
+    {
+      "id": 99,
+      "repo": "w-digital-scanner/w12scan",
+      "role": "platform",
+      "stars": 1320,
+      "why": "网络资产发现引擎"
+    },
+    {
+      "id": 100,
+      "repo": "zongdeiqianxing/Autoscanner",
+      "role": "platform",
+      "stars": 807,
+      "why": "编排多工具含CDN"
+    }
+  ]
+}

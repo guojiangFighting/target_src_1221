@@ -1,0 +1,362 @@
+[
+    {
+        "full_name":  "php/php-src",
+        "stars":  41903,
+        "description":  "The PHP Interpreter",
+        "url":  "https://github.com/php/php-src"
+    },
+    {
+        "full_name":  "flipped-aurora/gin-vue-admin",
+        "stars":  25177,
+        "description":  "🚀Vite+Vue3+Gin拥有AI辅助的基础开发平台，企业级业务AI+开发解决方案，内置mcp辅助服务，内置skills管理，支持TS和JS混用。它集成了JWT鉴权、权限管理、动态路由、显隐可控组件、分页封装、多点登录拦截、资源权限、上传下载、代码生成器、表单生成器和可配置的导入导出等开发必备功能。",
+        "url":  "https://github.com/flipped-aurora/gin-vue-admin"
+    },
+    {
+        "full_name":  "dnshe/DNSHE-FreeDomains",
+        "stars":  25156,
+        "description":  "🌐 DNSHE — Free subdomains for developers, with Anycast DNS, a REST API, and free renewal within 180 days before expiry. Available suffixes: us.ci, cc.cd, de5.net, ccwu.cc.",
+        "url":  "https://github.com/dnshe/DNSHE-FreeDomains"
+    },
+    {
+        "full_name":  "swoole/swoole-src",
+        "stars":  18933,
+        "description":  "🚀 Coroutine-based concurrency library for PHP",
+        "url":  "https://github.com/swoole/swoole-src"
+    },
+    {
+        "full_name":  "laramies/theHarvester",
+        "stars":  18640,
+        "description":  "E-mails, subdomains and names Harvester - OSINT ",
+        "url":  "https://github.com/laramies/theHarvester"
+    },
+    {
+        "full_name":  "owasp-amass/amass",
+        "stars":  15631,
+        "description":  "In-depth attack surface mapping and asset discovery",
+        "url":  "https://github.com/owasp-amass/amass"
+    },
+    {
+        "full_name":  "projectdiscovery/subfinder",
+        "stars":  14974,
+        "description":  "Fast passive subdomain enumeration tool.",
+        "url":  "https://github.com/projectdiscovery/subfinder"
+    },
+    {
+        "full_name":  "GoogleChrome/modern-web-guidance-src",
+        "stars":  12916,
+        "description":  "Keep your coding agent up to date with the latest web best practices",
+        "url":  "https://github.com/GoogleChrome/modern-web-guidance-src"
+    },
+    {
+        "full_name":  "is-a-dev/register",
+        "stars":  12126,
+        "description":  "Grab your own sweet-looking \u0027.is-a.dev\u0027 subdomain.",
+        "url":  "https://github.com/is-a-dev/register"
+    },
+    {
+        "full_name":  "blacklanternsecurity/bbot",
+        "stars":  11601,
+        "description":  "The recursive internet scanner for hackers. 🧡",
+        "url":  "https://github.com/blacklanternsecurity/bbot"
+    },
+    {
+        "full_name":  "aboul3la/Sublist3r",
+        "stars":  11106,
+        "description":  "Fast subdomains enumeration tool for penetration testers",
+        "url":  "https://github.com/aboul3la/Sublist3r"
+    },
+    {
+        "full_name":  "shmilylty/OneForAll",
+        "stars":  10178,
+        "description":  "OneForAll是一款功能强大的子域收集工具",
+        "url":  "https://github.com/shmilylty/OneForAll"
+    },
+    {
+        "full_name":  "freebsd/freebsd-src",
+        "stars":  9533,
+        "description":  "The FreeBSD src tree publish-only repository. Experimenting with \u0027simple\u0027 pull requests....",
+        "url":  "https://github.com/freebsd/freebsd-src"
+    },
+    {
+        "full_name":  "six2dez/reconftw",
+        "stars":  8462,
+        "description":  "reconFTW is a tool designed to perform automated recon on a target domain by running the best set of tools to perform scanning and finding out vulnerabilities",
+        "url":  "https://github.com/six2dez/reconftw"
+    },
+    {
+        "full_name":  "js-org/js.org",
+        "stars":  5918,
+        "description":  "Dedicated to JavaScript and its awesome community since 2015 ",
+        "url":  "https://github.com/js-org/js.org"
+    },
+    {
+        "full_name":  "EdOverflow/can-i-take-over-xyz",
+        "stars":  5864,
+        "description":  "\"Can I take over XYZ?\" — a list of services and how to claim (sub)domains with dangling DNS records.",
+        "url":  "https://github.com/EdOverflow/can-i-take-over-xyz"
+    },
+    {
+        "full_name":  "tobychui/zoraxy",
+        "stars":  5613,
+        "description":  "A general purpose HTTP reverse proxy and forwarding tool. Now written in Go!",
+        "url":  "https://github.com/tobychui/zoraxy"
+    },
+    {
+        "full_name":  "KingOfBugbounty/KingOfBugBountyTips",
+        "stars":  5612,
+        "description":  "Our main goal is to share tips from some well-known bughunters. Using recon methodology, we are able to find subdomains, apis, and tokens that are already exploitable, so we can report them. We wish to influence Onelinetips and explain the commands, for the better understanding of new hunters..",
+        "url":  "https://github.com/KingOfBugbounty/KingOfBugBountyTips"
+    },
+    {
+        "full_name":  "sadmann7/skateshop",
+        "stars":  5417,
+        "description":  "Open source multi-store commerce built with Next.js. Every store gets its own subdomain and its own Stripe account.",
+        "url":  "https://github.com/sadmann7/skateshop"
+    },
+    {
+        "full_name":  "pry0cc/axiom",
+        "stars":  4443,
+        "description":  "The dynamic infrastructure framework for everybody! Distribute the workload of many different scanning tools with ease, including nmap, ffuf, masscan, nuclei, meg and many more!",
+        "url":  "https://github.com/pry0cc/axiom"
+    },
+    {
+        "full_name":  "guelfoweb/knockpy",
+        "stars":  4213,
+        "description":  "Knock Subdomain Scan",
+        "url":  "https://github.com/guelfoweb/knockpy"
+    },
+    {
+        "full_name":  "metavoiceio/metavoice-src",
+        "stars":  4199,
+        "description":  "Foundational model for human-like, expressive TTS",
+        "url":  "https://github.com/metavoiceio/metavoice-src"
+    },
+    {
+        "full_name":  "kiwibrowser/src.next",
+        "stars":  4109,
+        "description":  "Source-code for Kiwi Next, a Kiwi Browser auto-rebased with latest Chromium",
+        "url":  "https://github.com/kiwibrowser/src.next"
+    },
+    {
+        "full_name":  "openbsd/src",
+        "stars":  3971,
+        "description":  "Read-only git conversion of OpenBSD\u0027s CVS src repository. This only includes the main branch; use CVS for -stable or release branches. Send any diffs to the tech@ mailing list.",
+        "url":  "https://github.com/openbsd/src"
+    },
+    {
+        "full_name":  "Findomain/Findomain",
+        "stars":  3856,
+        "description":  "The fastest and complete solution for domain recognition. Supports screenshoting, port scan, HTTP check, data import from other tools, subdomain monitoring, alerts via Discord, Slack and Telegram, multiple API Keys for sources and much more.",
+        "url":  "https://github.com/Findomain/Findomain"
+    },
+    {
+        "full_name":  "tomnomnom/assetfinder",
+        "stars":  3731,
+        "description":  "Find domains and subdomains related to a given domain",
+        "url":  "https://github.com/tomnomnom/assetfinder"
+    },
+    {
+        "full_name":  "blechschmidt/massdns",
+        "stars":  3677,
+        "description":  "A high-performance DNS stub resolver for bulk lookups and reconnaissance (subdomain enumeration)",
+        "url":  "https://github.com/blechschmidt/massdns"
+    },
+    {
+        "full_name":  "lijiejie/subDomainsBrute",
+        "stars":  3616,
+        "description":  "A fast sub domain brute tool for pentesters",
+        "url":  "https://github.com/lijiejie/subDomainsBrute"
+    },
+    {
+        "full_name":  "kelvinBen/AppInfoScanner",
+        "stars":  3598,
+        "description":  "一款适用于以HW行动/红队/渗透测试团队为场景的移动端(Android、iOS、WEB、H5、静态网站)信息收集扫描工具，可以帮助渗透测试工程师、攻击队成员、红队成员快速收集到移动端或者静态WEB站点中关键的资产信息并提供基本的信息输出,如：Title、Domain、CDN、指纹信息、状态信息等。",
+        "url":  "https://github.com/kelvinBen/AppInfoScanner"
+    },
+    {
+        "full_name":  "TheRook/subbrute",
+        "stars":  3542,
+        "description":  "A DNS meta-query spider that enumerates DNS records, and subdomains.",
+        "url":  "https://github.com/TheRook/subbrute"
+    },
+    {
+        "full_name":  "srcbookdev/srcbook",
+        "stars":  3477,
+        "description":  "TypeScript notebook",
+        "url":  "https://github.com/srcbookdev/srcbook"
+    },
+    {
+        "full_name":  "Virtual-Browser/VirtualBrowser",
+        "stars":  3335,
+        "description":  "Free anti fingerprint browser, 指纹浏览器, 隐私浏览器, 防识别浏览器, 反识别浏览器, 防关联浏览器, 免费的web3空投专用指纹浏览器 https://virtualbrowser.cc/?src=github",
+        "url":  "https://github.com/Virtual-Browser/VirtualBrowser"
+    },
+    {
+        "full_name":  "thewhiteh4t/FinalRecon",
+        "stars":  3072,
+        "description":  "All In One Web Recon",
+        "url":  "https://github.com/thewhiteh4t/FinalRecon"
+    },
+    {
+        "full_name":  "Threezh1/JSFinder",
+        "stars":  2982,
+        "description":  "JSFinder is a tool for quickly extracting URLs and subdomains from JS files on a website.",
+        "url":  "https://github.com/Threezh1/JSFinder"
+    },
+    {
+        "full_name":  "TermuxHackz/X-osint",
+        "stars":  2969,
+        "description":  "This is an Open source intelligent framework ie an osint tool which gathers valid information about a phone number, user\u0027s email address, perform VIN Osint, and reverse, perform subdomain enumeration, able to find email from a name, and so much more. Best osint tool for Termux and linux",
+        "url":  "https://github.com/TermuxHackz/X-osint"
+    },
+    {
+        "full_name":  "kiwibrowser/src",
+        "stars":  2962,
+        "description":  "Source-code used in Kiwi Browser for Android",
+        "url":  "https://github.com/kiwibrowser/src"
+    },
+    {
+        "full_name":  "Autumn-27/ScopeSentry",
+        "stars":  2911,
+        "description":  "ScopeSentry-Cyberspace mapping, subdomain enumeration, port scanning, sensitive information discovery, vulnerability scanning, distributed nodes",
+        "url":  "https://github.com/Autumn-27/ScopeSentry"
+    },
+    {
+        "full_name":  "open-domains/register",
+        "stars":  2617,
+        "description":  "Free subdomains for personal sites, open-source projects, and more.",
+        "url":  "https://github.com/open-domains/register"
+    },
+    {
+        "full_name":  "infosec-au/altdns",
+        "stars":  2512,
+        "description":  "Generates permutations, alterations and mutations of subdomains and then resolves them",
+        "url":  "https://github.com/infosec-au/altdns"
+    },
+    {
+        "full_name":  "screetsec/Sudomy",
+        "stars":  2449,
+        "description":  "Sudomy is a subdomain enumeration tool to collect subdomains and analyzing domains performing automated reconnaissance (recon) for bug hunting / pentesting",
+        "url":  "https://github.com/screetsec/Sudomy"
+    },
+    {
+        "full_name":  "yetone/voice-input-src",
+        "stars":  2430,
+        "description":  "",
+        "url":  "https://github.com/yetone/voice-input-src"
+    },
+    {
+        "full_name":  "mathjax/MathJax-src",
+        "stars":  2422,
+        "description":  "MathJax source code for version 3 and beyond",
+        "url":  "https://github.com/mathjax/MathJax-src"
+    },
+    {
+        "full_name":  "knownsec/ksubdomain",
+        "stars":  2405,
+        "description":  "无状态子域名爆破工具",
+        "url":  "https://github.com/knownsec/ksubdomain"
+    },
+    {
+        "full_name":  "ponponon/claude_code_src",
+        "stars":  2335,
+        "description":  "2026.3.31 claude code 意外把包含源码的文件上传到 npm 仓库，版本号是 2.1.88，其中 cli.js.map 文件有 57MB 的体积，claude code 的源码在该文件的 sourcesContent 字段里面，解压还原后有 70w 行代码",
+        "url":  "https://github.com/ponponon/claude_code_src"
+    },
+    {
+        "full_name":  "d3mondev/puredns",
+        "stars":  2274,
+        "description":  "Puredns is a fast domain resolver and subdomain bruteforcing tool that can accurately filter out wildcard subdomains and DNS poisoned entries.",
+        "url":  "https://github.com/d3mondev/puredns"
+    },
+    {
+        "full_name":  "punk-security/dnsReaper",
+        "stars":  2231,
+        "description":  "dnsReaper - subdomain takeover tool for attackers, bug bounty hunters and the blue team!",
+        "url":  "https://github.com/punk-security/dnsReaper"
+    },
+    {
+        "full_name":  "mplewis/src2png",
+        "stars":  2174,
+        "description":  "📸💻 Turn your source code into beautiful syntax-highlighted images.",
+        "url":  "https://github.com/mplewis/src2png"
+    },
+    {
+        "full_name":  "s0md3v/ReconDog",
+        "stars":  2157,
+        "description":  "Reconnaissance Swiss Army Knife",
+        "url":  "https://github.com/s0md3v/ReconDog"
+    },
+    {
+        "full_name":  "bit4woo/domain_hunter_pro",
+        "stars":  2156,
+        "description":  "domain_hunter的高级版本，SRC挖洞、HW打点之必备！自动化资产收集；快速Title获取；外部工具联动；等等",
+        "url":  "https://github.com/bit4woo/domain_hunter_pro"
+    },
+    {
+        "full_name":  "UnaPibaGeek/ctfr",
+        "stars":  2142,
+        "description":  "Abusing Certificate Transparency logs for getting HTTPS websites subdomains.",
+        "url":  "https://github.com/UnaPibaGeek/ctfr"
+    },
+    {
+        "full_name":  "haccer/subjack",
+        "stars":  2138,
+        "description":  "DNS Takeover tool written in Go",
+        "url":  "https://github.com/haccer/subjack"
+    },
+    {
+        "full_name":  "tom0li/collection-document",
+        "stars":  2122,
+        "description":  "Collection of quality safety articles. Awesome articles.  ",
+        "url":  "https://github.com/tom0li/collection-document"
+    },
+    {
+        "full_name":  "insightglacier/Dictionary-Of-Pentesting",
+        "stars":  2094,
+        "description":  "Dictionary collection project such as Pentesing, Fuzzing, Bruteforce and BugBounty. 渗透测试、SRC漏洞挖掘、爆破、Fuzzing等字典收集项目。",
+        "url":  "https://github.com/insightglacier/Dictionary-Of-Pentesting"
+    },
+    {
+        "full_name":  "john-kurkowski/tldextract",
+        "stars":  2032,
+        "description":  "Accurately separates a URL’s subdomain, domain, and public suffix, using the Public Suffix List (PSL).",
+        "url":  "https://github.com/john-kurkowski/tldextract"
+    },
+    {
+        "full_name":  "nsonaniya2010/SubDomainizer",
+        "stars":  1917,
+        "description":  "A tool to find subdomains and interesting things hidden inside, external Javascript files of page, folder, and Github.",
+        "url":  "https://github.com/nsonaniya2010/SubDomainizer"
+    },
+    {
+        "full_name":  "QianMo/OpenCV3-Intro-Book-Src",
+        "stars":  1824,
+        "description":  ":blue_book:《OpenCV3编程入门》书本配套源码 |《Introduction to OpenCV3 Programming》Book Source Code",
+        "url":  "https://github.com/QianMo/OpenCV3-Intro-Book-Src"
+    },
+    {
+        "full_name":  "perilouswithadollarsign/cstrike15_src",
+        "stars":  1687,
+        "description":  "Leak of CS:GO Source code, provided by yours truly so go rep me",
+        "url":  "https://github.com/perilouswithadollarsign/cstrike15_src"
+    },
+    {
+        "full_name":  "bitburner-official/bitburner-src",
+        "stars":  1673,
+        "description":  "Bitburner source code.",
+        "url":  "https://github.com/bitburner-official/bitburner-src"
+    },
+    {
+        "full_name":  "0xPugal/One-Liners",
+        "stars":  1658,
+        "description":  "A collection of one-liners for bug bounty hunting.",
+        "url":  "https://github.com/0xPugal/One-Liners"
+    },
+    {
+        "full_name":  "Wh0ale/SRC-experience",
+        "stars":  1632,
+        "description":  "工欲善其事，必先利其器",
+        "url":  "https://github.com/Wh0ale/SRC-experience"
+    }
+]

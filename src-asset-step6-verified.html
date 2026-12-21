@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>步骤6 IP/CDN/端口 验证</title>
+<style>
+body{font:14px/1.5 Segoe UI,PingFang SC,sans-serif;margin:0;background:#f6f5f2;color:#1c1b19}
+main{max-width:1100px;margin:0 auto;padding:24px 16px 64px}
+.card{background:#fff;border:1px solid #e4e0d8;border-radius:12px;padding:14px 16px;margin:12px 0}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e4e0d8;font-size:13px}
+th,td{padding:6px 8px;border-top:1px solid #e4e0d8;text-align:left;vertical-align:top}
+th{color:#5e5a54} .ok{color:#1a6b3a} .no{color:#8a3b2a} code{background:#f0eee8;padding:1px 4px;border-radius:4px}
+</style>
+</head>
+<body>
+<main>
+<h1>步骤 6：IP、CDN、网段、端口</h1>
+<div class="card">
+<p>调研 100 仓 → <code>IDEAS_RATE_CDN.md</code> → 启发式落地 <code>step6_collect.py</code>。</p>
+<p><strong>核心判断</strong>：扫太快会出事；cdncheck 未命中 ≠ 真实源站。</p>
+</div>
+
+<h2>启发式决策</h2>
+<ol>
+<li>假 IP / 私网 → <code>untrusted</code>（永不扫）</li>
+<li>cdncheck 命中 → <code>cdn_confirmed</code></li>
+<li>CNAME CDN 线索或大量主机共用 → <code>cdn_suspect</code></li>
+<li>其余 → <code>candidate_origin</code>（仍非证实源站）</li>
+<li>可选 TLS SAN 校验 → 升 <code>verified_origin</code></li>
+<li>端口：默认关；gentle=被动 InternetDB；standard=再限速主动扫</li>
+</ol>
+
+<h2>档位</h2>
+<table>
+<thead><tr><th>profile</th><th>行为</th></tr></thead>
+<tbody>
+<tr><td><code>classify</code></td><td>只解析+多信号分级（默认）</td></tr>
+<tr><td><code>gentle</code></td><td>+被动端口 + TLS 源站校验</td></tr>
+<tr><td><code>standard</code></td><td>+限速主动扫（T2 / max-rate≤30 / 硬顶 100）</td></tr>
+</tbody>
+</table>
+
+<h2>用法</h2>
+<pre>python step6_auto/step6_collect.py -f hosts.txt -o out
+python step6_auto/step6_collect.py -f hosts.txt -o out --profile gentle
+python step6_auto/step6_collect.py -f hosts.txt -o out --profile standard --top-ports 20</pre>
+
+<div class="card">
+<p class="ok">CDN 不进 C 段；主动扫仅 verified/candidate；198.18 fake-ip 标 untrusted。</p>
+</div>
+
+<h2>对照开源默认（实测）</h2>
+<div class="card">
+<p>脚本 <code>step6_auto/compare_vs_opensource.py</code>：naive = cdncheck取反 + nmap -T4；step6 = gentle/standard。</p>
+<ul>
+<li><strong>频率</strong>：gentle 零主动 SYN 仍拿被动端口；standard 为 T2+max-rate30；naive 为 T4 无 max-rate。</li>
+<li><strong>效果</strong>：代理 fake-ip 场景 naive 会扫 198.18；step6 标 untrusted 不扫。</li>
+<li>报告：<code>step6_auto/out_verify/compare_opensource/COMPARE.md</code></li>
+</ul>
+</div>
+</main>
+</body>
+</html>
+
