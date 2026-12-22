@@ -45,12 +45,15 @@ from common.runtime import (  # noqa: E402
     bind_port,
     data_dir,
     is_loopback_host,
+    load_dotenv,
     now_local,
     read_json,
     require_safe_bind,
     runs_dir,
     tz_name,
 )
+
+load_dotenv()
 from targets_store import (  # noqa: E402
     delete_target,
     find_target,
@@ -288,19 +291,20 @@ def _public_progress(prog: dict[str, Any]) -> dict[str, Any]:
 
 
 def _progress_for(outdir: Path, status_hint: str = "") -> dict[str, Any]:
-    p = outdir / "progress.json"
-    if p.exists():
-        try:
-            return _public_progress(read_json(p))
-        except Exception:  # noqa: BLE001
-            pass
     st_path = outdir / "pipeline_state.json"
     state: dict[str, Any] = {}
     if st_path.exists():
         try:
-            state = read_json(st_path)
+            state = read_json(st_path) or {}
         except Exception:  # noqa: BLE001
             state = {}
+    if not state:
+        p = outdir / "progress.json"
+        if p.exists():
+            try:
+                return _public_progress(read_json(p))
+            except Exception:  # noqa: BLE001
+                pass
     if status_hint and not state.get("status"):
         state["status"] = status_hint
     if status_hint == "queued":
@@ -538,8 +542,12 @@ def _tool_health() -> dict[str, Any]:
         "httpx": which_tool("httpx", WORKSPACE / "step6_auto" / "bin", WORKSPACE / "step7_auto" / "bin"),
         "katana": which_tool("katana", WORKSPACE / "step3b_urljs_auto" / "bin"),
         "gau": which_tool("gau", WORKSPACE / "step3b_urljs_auto" / "bin"),
+        "uncover": which_tool("uncover", WORKSPACE / "step45_auto" / "bin"),
     }
-    return {k: bool(v) for k, v in bins.items()}
+    out = {k: bool(v) for k, v in bins.items()}
+    out["shodan"] = bool((os.environ.get("SHODAN_API_KEY") or "").strip())
+    out["jsluice"] = bool(which_tool("jsluice", WORKSPACE / "step3b_urljs_auto" / "bin"))
+    return out
 
 
 def _should_fire_schedule() -> tuple[bool, str]:
@@ -969,6 +977,58 @@ def get_summary(run_id: str) -> dict[str, Any]:
     return json.loads(p.read_text(encoding="utf-8"))
 
 
+def _cert_hosts_of(outdir: Path) -> list[str]:
+    hosts: list[str] = []
+    by_source_path = outdir / "step_45" / "by_source.json"
+    if by_source_path.exists():
+        try:
+            by_source = json.loads(by_source_path.read_text(encoding="utf-8"))
+            if isinstance(by_source, dict):
+                for key in ("tlsx", "crtsh", "shodan"):
+                    hosts.extend(str(x) for x in (by_source.get(key) or []) if x)
+        except Exception:  # noqa: BLE001
+            hosts = []
+    if not hosts:
+        hosts = _read_lines(outdir / "step_45" / "hosts.txt")
+    return list(dict.fromkeys(h.strip().lower().rstrip(".") for h in hosts if h))
+
+
+def _host_ports_of(outdir: Path) -> list[str]:
+    return _read_lines(outdir / "step_6" / "host_ports.txt") or _read_lines(outdir / "step_45" / "host_ports.txt")
+
+
+def _backfill_cert_increment(outdir: Path, increment: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(increment, dict) or increment.get("cert_hosts"):
+        return increment
+    cert_hosts = _cert_hosts_of(outdir)
+    host_ports = _host_ports_of(outdir)
+    prev_certs: list[str] = []
+    prev_ports: list[str] = []
+    prev_id = increment.get("prev_run")
+    if prev_id:
+        try:
+            prev_dir = _run_dir(str(prev_id))
+            prev_certs = _cert_hosts_of(prev_dir)
+            prev_ports = _host_ports_of(prev_dir)
+        except HTTPException:
+            prev_certs = []
+            prev_ports = []
+    added_certs = sorted(set(cert_hosts) - set(prev_certs))
+    added_ports = sorted(set(host_ports) - set(prev_ports))
+    out = dict(increment)
+    out["cert_hosts"] = {
+        "added": added_certs,
+        "added_count": len(added_certs),
+        "removed_count": len(set(prev_certs) - set(cert_hosts)),
+    }
+    out["host_ports"] = {
+        "added": added_ports,
+        "added_count": len(added_ports),
+        "removed_count": len(set(prev_ports) - set(host_ports)),
+    }
+    return out
+
+
 def _read_lines(path: Path) -> list[str]:
     if not path.exists():
         return []
@@ -993,7 +1053,15 @@ def get_inventory(run_id: str) -> dict[str, Any]:
     hosts_3b = _read_lines(outdir / "step_3b" / "hosts_from_urljs.txt")
     js_hosts = _read_lines(outdir / "step_3b" / "js_hosts.txt")
     js_api = _read_lines(outdir / "step_3b" / "js_api_urls.txt")
+    daxin_hosts = _read_lines(outdir / "step_daxin" / "js_hosts.txt")
+    daxin_api = _read_lines(outdir / "step_daxin" / "js_api_urls.txt")
+    js45_hosts = _read_lines(outdir / "step_45js" / "js_hosts.txt")
+    js45_api = _read_lines(outdir / "step_45js" / "js_api_urls.txt")
+    js_hosts = list(dict.fromkeys(js_hosts + js45_hosts + daxin_hosts))
+    js_api = list(dict.fromkeys(js_api + js45_api + daxin_api))
     hosts_45 = _read_lines(outdir / "step_45" / "hosts.txt")
+    cert_hosts = _cert_hosts_of(outdir)
+    host_ports = _host_ports_of(outdir)
     live = _read_lines(outdir / "step_7" / "live_urls.txt") or _read_lines(
         outdir / "step_6" / "live_urls.txt"
     )
@@ -1166,6 +1234,28 @@ def get_inventory(run_id: str) -> dict[str, Any]:
         increment = dict(increment)
         increment["display_added"] = display_added
         increment["display_added_count"] = len(display_added)
+        increment = _backfill_cert_increment(outdir, increment)
+    daxin = None
+    daxin_path = outdir / "step_daxin" / "summary.json"
+    if daxin_path.exists():
+        try:
+            daxin = json.loads(daxin_path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            daxin = None
+    if isinstance(increment, dict) and isinstance(daxin, dict):
+        increment = dict(increment)
+        increment["daxin"] = {
+            "mode": daxin.get("mode"),
+            "prev_run": daxin.get("prev_run"),
+            "new_hosts": daxin.get("new_hosts") or [],
+            "probes": daxin.get("probes") or [],
+            "status_counts": daxin.get("status_counts") or {},
+            "js_api_urls": daxin.get("js_api_urls") or [],
+            "js_hosts": daxin.get("js_hosts") or [],
+            "maps_parsed": daxin.get("maps_parsed") or 0,
+            "reachable": daxin.get("reachable"),
+            "note": daxin.get("note"),
+        }
     title = str(target_meta.get("name") or "") or (
         "货拉拉已收集资产" if run_id.lower() == "huolala" else run_id
     )
@@ -1187,7 +1277,12 @@ def get_inventory(run_id: str) -> dict[str, Any]:
             "hosts_3b": len(hosts_3b),
             "js_hosts": len(js_hosts),
             "js_api_urls": len(js_api),
+            "daxin_new_hosts": len((daxin or {}).get("new_hosts") or []) if isinstance(daxin, dict) else 0,
+            "daxin_reachable": (daxin or {}).get("reachable") if isinstance(daxin, dict) else None,
+            "daxin_maps": (daxin or {}).get("maps_parsed") if isinstance(daxin, dict) else 0,
             "hosts_45": len(hosts_45),
+            "cert_hosts": len(cert_hosts),
+            "host_ports": len(host_ports),
             "host_pool": len(host_pool),
             "url_pool": len(url_pool),
             "live_urls": len(live),
@@ -1232,7 +1327,10 @@ def get_diff(run_id: str) -> dict[str, Any]:
     p = outdir / "diff.json"
     if not p.exists():
         raise HTTPException(404, "diff not ready")
-    return json.loads(p.read_text(encoding="utf-8"))
+    data = json.loads(p.read_text(encoding="utf-8"))
+    if isinstance(data, dict):
+        return _backfill_cert_increment(outdir, data)
+    return data
 
 
 @app.get("/api/targets")
@@ -1250,8 +1348,11 @@ def api_list_targets() -> dict[str, Any]:
         if diff_path.exists():
             try:
                 diff = json.loads(diff_path.read_text(encoding="utf-8"))
+                if isinstance(diff, dict):
+                    diff = _backfill_cert_increment(outdir, diff)
                 item["last_increment"] = {
                     "hosts_added": (diff.get("hosts") or {}).get("added_count"),
+                    "cert_hosts_added": (diff.get("cert_hosts") or {}).get("added_count"),
                     "live_added": (diff.get("display_urls") or {}).get("added_count")
                     or (diff.get("live_urls") or {}).get("added_count"),
                     "urls_added": (diff.get("urls") or {}).get("added_count"),

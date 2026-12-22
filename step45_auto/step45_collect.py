@@ -33,6 +33,8 @@ if str(WORKSPACE) not in sys.path:
     sys.path.insert(0, str(WORKSPACE))
 
 from common.bins import which_tool  # noqa: E402
+from common.runtime import load_dotenv  # noqa: E402
+from common.shodan_client import collect_shodan, shodan_key  # noqa: E402
 
 BIN = ROOT / "bin"
 
@@ -187,12 +189,13 @@ def build_queries(domains: list[str], orgs: list[str]) -> dict[str, list[str]]:
     daydaymap: list[str] = []
     for d in domains:
         fofa.append(f'domain="{d}"')
-        shodan.append(f'ssl.cert.subject.cn:"{d}"')
+        shodan.append(f"ssl:{d}")
+        shodan.append(f"hostname:{d}")
         daydaymap.append(f'domain.root="{d}"')
         daydaymap.append(f'cert.subject.cn="{d}"')
     for o in orgs:
         fofa.append(f'cert="{o}"')
-        shodan.append(f'ssl.cert.subject.org:"{o}"')
+        shodan.append(f'ssl:"{o}"')
         # DayDayMap：通用 cert= 字符串，不要用 cert.subject.org（会员）
         daydaymap.append(f'cert="{o}"')
     return {
@@ -203,19 +206,41 @@ def build_queries(domains: list[str], orgs: list[str]) -> dict[str, list[str]]:
     }
 
 
+def provider_config_path() -> Path | None:
+    local = ROOT / "provider-config.yaml"
+    if local.exists():
+        return local
+    return None
+
+
+def resolve_engines(raw: str) -> list[str]:
+    text = (raw or "auto").strip().lower()
+    if text in {"", "auto"}:
+        engines: list[str] = []
+        if shodan_key():
+            engines.append("shodan")
+        if (os.environ.get("DAYDAYMAP_API_KEY") or "").strip():
+            engines.append("daydaymap")
+        if (os.environ.get("FOFA_KEY") or os.environ.get("FOFA_API_KEY") or "").strip():
+            engines.append("fofa")
+        return engines or ["daydaymap"]
+    return [e.strip() for e in text.split(",") if e.strip()]
+
+
 def run_uncover(queries: list[str], engines: list[str], limit: int, out_jsonl: Path) -> list[str]:
     uncover = which("uncover")
     if not uncover:
         print("  [uncover] missing binary", flush=True)
         return []
     hits: list[str] = []
+    pc = provider_config_path()
     with out_jsonl.open("w", encoding="utf-8") as sink:
         for eng in engines:
             for q in queries:
-                code, out, err = run_cmd(
-                    [str(uncover), "-q", q, "-e", eng, "-silent", "-l", str(limit)],
-                    timeout=120,
-                )
+                cmd = [str(uncover), "-q", q, "-e", eng, "-silent", "-j", "-l", str(limit)]
+                if pc:
+                    cmd += ["-pc", str(pc)]
+                code, out, err = run_cmd(cmd, timeout=120)
                 lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
                 rec = {
                     "engine": eng,
@@ -247,17 +272,22 @@ def main() -> int:
     ap.add_argument("--hosts", type=Path, help="可选：已探活主机，供 tlsx")
     ap.add_argument("--orgs", type=Path, help="可选：已知组织名")
     ap.add_argument("-o", "--outdir", type=Path, required=True)
-    ap.add_argument("--uncover", action="store_true", help="尝试 uncover（需 key）")
+    ap.add_argument("--uncover", action="store_true", help="尝试测绘（需 key；Shodan 走原生 API）")
     ap.add_argument(
         "--engines",
-        default="daydaymap",
-        help="uncover 引擎列表（默认 daydaymap；也可 fofa,hunter,quake,shodan）",
+        default="auto",
+        help="auto=按已配置 key 选择；也可 shodan,fofa,daydaymap",
     )
     ap.add_argument("--limit", type=int, default=100)
+    ap.add_argument("--shodan-max-queries", type=int, default=40)
+    ap.add_argument("--shodan-budget", type=int, default=None, help="本次最多消耗的 query credit，默认 36")
+    ap.add_argument("--shodan-cache-hours", type=float, default=None, help="DNS/search/host 缓存小时，默认 168")
+    ap.add_argument("--shodan-org-search", action="store_true", help="额外做 ssl:\"组织名\"（默认关，省额度且防污染）")
     ap.add_argument("--skip-crtsh", action="store_true")
     ap.add_argument("--skip-tlsx", action="store_true")
     args = ap.parse_args()
 
+    load_dotenv()
     domains = list(dict.fromkeys([normalize_host(x) for x in (args.domain + load_lines(args.file)) if x]))
     if not domains:
         print("need -d/--file", file=sys.stderr)
@@ -297,64 +327,200 @@ def main() -> int:
     source_health: dict[str, Any] = {}
     uncover_skipped_reason = ""
     if args.uncover:
-        engines = [e.strip() for e in args.engines.split(",") if e.strip()]
-        # 按引擎选方言；daydaymap 用实测可用语法
-        qlist: list[str] = []
-        for eng in engines:
-            if eng == "daydaymap":
-                qlist.extend(queries.get("daydaymap") or [])
-            elif eng == "shodan":
-                qlist.extend(queries.get("shodan") or [])
-            else:
-                qlist.extend(queries.get("fofa") or [])
-        # 保序去重
-        qlist = list(dict.fromkeys(qlist))
-        print(f"[uncover] engines={engines} queries={len(qlist)}", flush=True)
-        hits = run_uncover(qlist, engines, args.limit, outdir / "uncover.jsonl")
+        engines = resolve_engines(args.engines)
         uncover_hosts: set[str] = set()
         uncover_ip_ports: set[str] = set()
         uncover_ips: set[str] = set()
-        for h in hits:
-            h = h.strip()
-            if not h:
-                continue
-            # uncover 默认 ip:port；偶发 host
-            if re.match(r"^\d+\.\d+\.\d+\.\d+(?::\d+)?$", h) or re.match(r"^\[[0-9a-f:]+\](?::\d+)?$", h, re.I):
-                uncover_ip_ports.add(h if ":" in h else f"{h}")
-                uncover_ips.add(h.split(":")[0].strip("[]"))
+        ip_host_map: dict[str, list[str]] = {}
+        related_hosts: set[str] = set()
+
+        if "shodan" in engines:
+            print("[shodan] cache → DNS 子域 → count 跳过 → search → 免费 host 补端口", flush=True)
+            sh = collect_shodan(
+                domains,
+                sorted(orgs),
+                limit_per_query=args.limit,
+                max_queries=max(1, args.shodan_max_queries),
+                known_hosts=seed_hosts,
+                query_budget=args.shodan_budget,
+                cache_hours=args.shodan_cache_hours,
+                org_search=bool(args.shodan_org_search),
+            )
+            sh_meta = sh.get("meta") or {}
+            (outdir / "shodan.json").write_text(
+                json.dumps(
+                    {
+                        "meta": sh_meta,
+                        "hosts": sh.get("hosts") or [],
+                        "dns_hosts": sh.get("dns_hosts") or [],
+                        "related_hosts": sh.get("related_hosts") or [],
+                        "ips": sh.get("ips") or [],
+                        "ip_ports": sh.get("ip_ports") or [],
+                        "host_ports": sh.get("host_ports") or {},
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+            with (outdir / "shodan_matches.jsonl").open("w", encoding="utf-8") as sink:
+                for row in sh.get("matches") or []:
+                    sink.write(json.dumps(row, ensure_ascii=False) + "\n")
+            dns_hosts = [h for h in (sh.get("dns_hosts") or []) if h]
+            if dns_hosts:
+                (outdir / "shodan_dns_hosts.txt").write_text(
+                    "\n".join(sorted(dns_hosts)) + "\n", encoding="utf-8"
+                )
+            host_ports = sh.get("host_ports") or {}
+            if host_ports:
+                (outdir / "host_ports.json").write_text(
+                    json.dumps(host_ports, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+                hp_lines = [f"{h}:{p}" for h, ports in host_ports.items() for p in ports]
+                (outdir / "host_ports.txt").write_text(
+                    "\n".join(hp_lines) + ("\n" if hp_lines else ""), encoding="utf-8"
+                )
+            for h in dns_hosts:
+                uncover_hosts.add(h)
+                by_source.setdefault("shodan_dns", set()).add(h)
+            for h in sh.get("hosts") or []:
+                uncover_hosts.add(h)
+                by_source.setdefault("shodan", set()).add(h)
+            related_hosts.update(sh.get("related_hosts") or [])
+            uncover_ips.update(sh.get("ips") or [])
+            uncover_ip_ports.update(sh.get("ip_ports") or [])
+            for ip, hs in (sh.get("ip_hosts") or {}).items():
+                ip_host_map.setdefault(ip, [])
+                for h in hs:
+                    if h not in ip_host_map[ip]:
+                        ip_host_map[ip].append(h)
+            if sh_meta.get("error") == "missing API key":
+                source_health["shodan"] = {"status": "skipped", "reason": "missing API key", "count": 0}
+            elif not sh_meta.get("ok"):
+                source_health["shodan"] = {
+                    "status": "failed",
+                    "reason": sh_meta.get("error") or "search failed",
+                    "count": 0,
+                }
+            elif not (sh.get("ips") or sh.get("hosts") or sh.get("dns_hosts")):
+                source_health["shodan"] = {"status": "empty", "count": 0, "meta": sh_meta}
             else:
-                nh = normalize_host(h)
-                if nh:
-                    uncover_hosts.add(nh)
-                    if any(nh == d or nh.endswith("." + d) for d in domains):
-                        by_source.setdefault("uncover", set()).add(nh)
+                source_health["shodan"] = {
+                    "status": "ok",
+                    "count": len(sh.get("matches") or []),
+                    "hosts": len(sh.get("hosts") or []),
+                    "dns_hosts": len(dns_hosts),
+                    "ips": len(sh.get("ips") or []),
+                    "ip_ports": len(sh.get("ip_ports") or []),
+                    "host_ports": len(host_ports),
+                    "credits_before": sh_meta.get("credits_before"),
+                    "credits_after": sh_meta.get("credits_after"),
+                    "credits_spent_est": sh_meta.get("credits_spent_est"),
+                    "cache_hits": sh_meta.get("cache_hits"),
+                    "query_budget": sh_meta.get("query_budget"),
+                }
+            print(
+                f"  [shodan] dns={len(dns_hosts)} hosts={len(sh.get('hosts') or [])} "
+                f"ips={len(sh.get('ips') or [])} ports={len(sh.get('ip_ports') or [])} "
+                f"credits {sh_meta.get('credits_before')}→{sh_meta.get('credits_after')} "
+                f"spent≈{sh_meta.get('credits_spent_est')} cache={sh_meta.get('cache_hits')}",
+                flush=True,
+            )
+            meta["shodan"] = source_health["shodan"]
+
+        other_engines = [e for e in engines if e != "shodan"]
+        hits: list[str] = []
+        if other_engines:
+            qlist: list[str] = []
+            for eng in other_engines:
+                if eng == "daydaymap":
+                    qlist.extend(queries.get("daydaymap") or [])
+                else:
+                    qlist.extend(queries.get("fofa") or [])
+            qlist = list(dict.fromkeys(qlist))
+            print(f"[uncover] engines={other_engines} queries={len(qlist)}", flush=True)
+            hits = run_uncover(qlist, other_engines, args.limit, outdir / "uncover.jsonl")
+            for h in hits:
+                h = h.strip()
+                if not h:
+                    continue
+                parsed = None
+                if h.startswith("{"):
+                    try:
+                        parsed = json.loads(h)
+                    except json.JSONDecodeError:
+                        parsed = None
+                if isinstance(parsed, dict):
+                    ip = str(parsed.get("ip") or "").strip()
+                    port = parsed.get("port")
+                    host = normalize_host(str(parsed.get("host") or ""))
+                    if ip:
+                        uncover_ips.add(ip)
+                        if port:
+                            uncover_ip_ports.add(f"{ip}:{port}")
+                    if host:
+                        uncover_hosts.add(host)
+                        if any(host == d or host.endswith("." + d) for d in domains):
+                            by_source.setdefault("uncover", set()).add(host)
+                    continue
+                if re.match(r"^\d+\.\d+\.\d+\.\d+(?::\d+)?$", h) or re.match(
+                    r"^\[[0-9a-f:]+\](?::\d+)?$", h, re.I
+                ):
+                    uncover_ip_ports.add(h if ":" in h else f"{h}")
+                    uncover_ips.add(h.split(":")[0].strip("[]"))
+                else:
+                    nh = normalize_host(h)
+                    if nh:
+                        uncover_hosts.add(nh)
+                        if any(nh == d or nh.endswith("." + d) for d in domains):
+                            by_source.setdefault("uncover", set()).add(nh)
+            key_missing = False
+            uj = outdir / "uncover.jsonl"
+            if uj.exists():
+                blob = uj.read_text(encoding="utf-8", errors="replace").lower()
+                if "api key" in blob or "requires keys" in blob or "need api" in blob:
+                    key_missing = True
+            if not which("uncover"):
+                source_health["uncover"] = {"status": "skipped", "reason": "binary missing", "count": 0}
+            elif key_missing and not hits:
+                source_health["uncover"] = {"status": "skipped", "reason": "missing API key", "count": 0}
+                uncover_skipped_reason = "missing API key"
+                print("  [uncover] skipped: missing API key", flush=True)
+            elif not hits:
+                source_health["uncover"] = {"status": "empty", "count": 0}
+            else:
+                source_health["uncover"] = {"status": "ok", "count": len(hits)}
+            print(
+                f"  [uncover] hits={len(hits)} ip_ports={len(uncover_ip_ports)} hosts={len(uncover_hosts)}",
+                flush=True,
+            )
+        elif "shodan" not in engines:
+            source_health["uncover"] = {"status": "skipped", "reason": "no engine", "count": 0}
+
         if uncover_ip_ports:
             (outdir / "ip_ports.txt").write_text(
                 "\n".join(sorted(uncover_ip_ports)) + "\n", encoding="utf-8"
             )
+        if uncover_ips:
             (outdir / "ips.txt").write_text("\n".join(sorted(uncover_ips)) + "\n", encoding="utf-8")
-        print(
-            f"  [uncover] hits={len(hits)} ip_ports={len(uncover_ip_ports)} hosts={len(uncover_hosts)}",
-            flush=True,
-        )
+        if ip_host_map:
+            (outdir / "ip_hosts.json").write_text(
+                json.dumps(ip_host_map, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        if related_hosts:
+            (outdir / "hosts_related.txt").write_text(
+                "\n".join(sorted(related_hosts)) + "\n", encoding="utf-8"
+            )
         meta["uncover_ip_ports"] = len(uncover_ip_ports)
         meta["uncover_ips"] = len(uncover_ips)
-        key_missing = False
-        uj = outdir / "uncover.jsonl"
-        if uj.exists():
-            blob = uj.read_text(encoding="utf-8", errors="replace").lower()
-            if "api key" in blob or "requires keys" in blob or "need api" in blob:
-                key_missing = True
-        if not which("uncover"):
-            source_health["uncover"] = {"status": "skipped", "reason": "binary missing", "count": 0}
-        elif key_missing and not hits:
-            source_health["uncover"] = {"status": "skipped", "reason": "missing API key", "count": 0}
-            uncover_skipped_reason = "missing API key"
-            print("  [uncover] skipped: missing API key", flush=True)
-        elif not hits:
-            source_health["uncover"] = {"status": "empty", "count": 0}
-        else:
-            source_health["uncover"] = {"status": "ok", "count": len(hits)}
+        meta["engines"] = engines
+        if args.uncover and not any(
+            (source_health.get(k) or {}).get("status") == "ok" for k in ("shodan", "uncover")
+        ):
+            if (source_health.get("shodan") or {}).get("status") == "skipped" or (
+                source_health.get("uncover") or {}
+            ).get("status") == "skipped":
+                uncover_skipped_reason = uncover_skipped_reason or "missing API key"
     else:
         print("[uncover] skipped (pass --uncover)", flush=True)
         uncover_ip_ports = set()
@@ -396,13 +562,18 @@ def main() -> int:
         encoding="utf-8",
     )
     status = "ok"
-    if args.uncover and (source_health.get("uncover") or {}).get("status") == "skipped":
+    mapping_ok = any(
+        (source_health.get(k) or {}).get("status") == "ok" for k in ("shodan", "uncover")
+    )
+    mapping_skipped = args.uncover and not mapping_ok and any(
+        (source_health.get(k) or {}).get("status") in ("skipped", "failed")
+        for k in ("shodan", "uncover")
+    )
+    if mapping_skipped:
         status = "degraded"
     if (source_health.get("crtsh") or {}).get("status") == "failed" and not filtered:
         status = "degraded"
-    if (source_health.get("crtsh") or {}).get("status") == "failed" and args.uncover and (
-        source_health.get("uncover") or {}
-    ).get("status") in ("skipped", "empty", "failed"):
+    if (source_health.get("shodan") or {}).get("status") == "failed":
         status = "degraded"
     meta.update(
         {

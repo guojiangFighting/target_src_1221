@@ -28,11 +28,12 @@
 # 半程（无测绘 key 也可）：tlsx + crt.sh
 python step45_collect.py -d huolala.cn -o out_huolala
 
-# DayDayMap（推荐）：环境变量提供 key，默认引擎即 daydaymap
-# PowerShell: $env:DAYDAYMAP_API_KEY = '你的key'
+# 默认 --engines auto：有 SHODAN_API_KEY 就走 Shodan 原生查询
+# key 放 step8_auto/.env 或环境变量，不要写进仓库
+# 省额度：缓存 → 每根域 1 次 DNS → count 跳过空搜 → search 第 1 页 → 免费 host 补端口
 python step45_collect.py -d huolala.cn -o out_huolala --uncover
 
-# 其它测绘引擎（需对应 key）
+# DayDayMap / FOFA 等：配置对应 key 后
 python step45_collect.py -d huolala.cn -o out_huolala --uncover --engines fofa,hunter,quake
 
 # 根域文件 + 已知组织名 + 已探活主机
@@ -56,4 +57,16 @@ Windows 也可把二进制放到本目录 `bin/`。
 - `queries.json` — 各引擎查询式
 - `tlsx.jsonl` / `crtsh` 合并进 `by_source.json`
 - `uncover.jsonl` — 每引擎每查询记账（含缺 key 原因）
+- `shodan.json` / `shodan_dns_hosts.txt` / `ips.txt` / `ip_ports.txt` / `ip_hosts.json` / `host_ports.txt` — Shodan DNS 子域、主机、IP、端口，供步骤 6 回灌
 - `hosts.txt` / `summary.json`
+
+## Shodan 额度
+
+| 接口 | 扣费 | 用途 |
+|------|------|------|
+| `/dns/domain/{domain}` | 1 credit/页 | 扩根域子域 |
+| `/shodan/host/count` | 免费 | 跳过 0 命中搜索 |
+| `/shodan/host/search` | 带 filter 时 1 credit/页 | 只拉第 1 页 IP/端口 |
+| `/shodan/host/{ip}?minify=true` | 免费 | 补全该 IP 全部端口 |
+
+默认本次预算 36、保留 8 credit、缓存 7 天；组织名 `ssl:"org"` 默认关闭。可用 `--shodan-budget` / `--shodan-cache-hours` / `--shodan-org-search` 调整。

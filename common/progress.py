@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
-STAGE_ORDER = ["12", "3", "3b", "3bjs", "45", "merge", "6", "7"]
+STAGE_ORDER = ["12", "3", "3b", "3bjs", "45", "45js", "merge", "6", "daxin", "7"]
 
 STAGE_LABEL = {
     "12": "备案根域与应用名单",
@@ -13,20 +13,24 @@ STAGE_LABEL = {
     "3b": "历史链接与页面爬取",
     "3bjs": "JS 接口与隐藏域名",
     "45": "证书与测绘扩面",
+    "45js": "证书新主机 JS 分析",
     "merge": "资产去重合并",
-    "6": "IP、CDN 与端口识别",
+    "6": "主机落点、反查与源站确认",
+    "daxin": "打新可达性与 JS 分析",
     "7": "网站探活与指纹分类",
 }
 
 STAGE_WEIGHT = {
     "12": 8,
-    "3": 16,
-    "3b": 16,
-    "3bjs": 10,
-    "45": 10,
+    "3": 14,
+    "3b": 14,
+    "3bjs": 8,
+    "45": 8,
+    "45js": 8,
     "merge": 6,
-    "6": 16,
-    "7": 18,
+    "6": 12,
+    "daxin": 10,
+    "7": 12,
 }
 
 DONE_STATUSES = {"ok", "degraded", "failed", "skipped"}
@@ -53,6 +57,10 @@ def build_progress(state: dict[str, Any] | None) -> dict[str, Any]:
             done_weight += weight * 0.45
         elif st in DONE_STATUSES or skipped:
             phase = "skipped" if skipped else st or "ok"
+            done_weight += weight
+        elif not info and status in {"ok", "degraded", "failed", "cancelled"}:
+            phase = "skipped"
+            skipped = True
             done_weight += weight
         else:
             phase = "pending"

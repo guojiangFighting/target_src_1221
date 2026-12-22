@@ -23,6 +23,43 @@ def env_str(name: str, default: str = "") -> str:
     return (os.environ.get(name) or default).strip()
 
 
+def load_dotenv(*paths: Path, override: bool = False) -> list[str]:
+    """加载 KEY=VALUE；已存在的环境变量默认不覆盖。不打印密钥。"""
+    loaded: list[str] = []
+    candidates = list(paths) or [
+        WORKSPACE / ".env",
+        WORKSPACE / "step8_auto" / ".env",
+        WORKSPACE / "step45_auto" / ".env",
+    ]
+    seen: set[Path] = set()
+    for raw in candidates:
+        path = Path(raw)
+        try:
+            path = path.resolve()
+        except OSError:
+            continue
+        if path in seen or not path.is_file():
+            continue
+        seen.add(path)
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            s = line.strip()
+            if not s or s.startswith("#") or "=" not in s:
+                continue
+            key, _, val = s.partition("=")
+            key = key.strip()
+            val = val.strip().strip("'").strip('"')
+            if not key:
+                continue
+            if override or key not in os.environ or not str(os.environ.get(key) or "").strip():
+                os.environ[key] = val
+        loaded.append(str(path))
+    return loaded
+
+
 def data_dir() -> Path:
     raw = env_str("STEP8_DATA")
     path = Path(raw).expanduser() if raw else DEFAULT_DATA

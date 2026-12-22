@@ -6,7 +6,7 @@
 
 ## 范围
 
-- **做**：历史 URL（gau / urlfinder / CDX 兜底）∪ katana 爬虫 ∪ 内置 JS 抽取（接口/隐藏域）∪ 可选 jsluice
+- **做**：历史 URL（gau / urlfinder / CDX 兜底）∪ katana 爬虫 ∪ 内置 JS 抽取（接口/隐藏域）∪ jsluice AST（deep 默认开）
 - **不做**：叠满 gau+waymore+urlfinder；子域被动主干；测绘 API；默认目录爆破
 
 **100 开源目录**：`catalog_100.json`（浏览器登录态回填星数）  

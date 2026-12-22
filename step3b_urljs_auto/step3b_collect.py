@@ -38,7 +38,7 @@ if str(WORKSPACE) not in sys.path:
     sys.path.insert(0, str(WORKSPACE))
 
 from common.bins import which_tool  # noqa: E402
-from common.js_extract import run_js_extract, write_js_outputs  # noqa: E402
+from common.js_extract import pick_js_urls, run_js_extract, write_js_outputs  # noqa: E402
 # gau 结果少于此值（且未达 hist-limit）时并入 CDX
 HIST_SPARSE_FLOOR = 200
 # hist→httpx 默认最多探活多少主机（根域/seeds 另计）
@@ -629,37 +629,63 @@ def merge_js_into_outputs(
     return all_urls, hosts
 
 
-def collect_jsluice(urls: list[str], bin_dir: Path, limit_js: int = 80) -> tuple[list[str], dict]:
-    meta: dict = {"tool": None, "ok": False, "error": None, "js_fetched": 0}
+def collect_jsluice(
+    urls: list[str],
+    bin_dir: Path,
+    limit_js: int = 80,
+    work_dir: Path | None = None,
+) -> tuple[list[str], dict]:
+    """AST 抽 URL：优先 app/main/chunk 类业务 JS；缺二进制时 ok=False 供 deep 标 degraded。"""
+    meta: dict = {
+        "tool": None,
+        "ok": False,
+        "error": None,
+        "js_fetched": 0,
+        "js_targets": 0,
+        "preferred": True,
+    }
     jsluice = which_tool("jsluice", bin_dir)
     if not jsluice:
-        meta["error"] = "jsluice not found (optional)"
+        meta["error"] = "jsluice not found"
         return [], meta
     meta["tool"] = "jsluice"
-    js_urls = [u for u in urls if re.search(r"\.js(\?|$)", u, re.I)][:limit_js]
+    js_urls = pick_js_urls(urls, limit_js)
+    meta["js_targets"] = len(js_urls)
+    work = work_dir or (ROOT / "out_verify")
+    work.mkdir(parents=True, exist_ok=True)
     found: list[str] = []
-    for ju in js_urls:
+    for i, ju in enumerate(js_urls):
         try:
             req = urllib.request.Request(ju, headers={"User-Agent": USER_AGENT})
             with urllib.request.urlopen(req, timeout=15) as resp:
                 body = resp.read()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001
+            meta.setdefault("fetch_errors", []).append(f"{ju[:120]}:{type(exc).__name__}")
             continue
         meta["js_fetched"] += 1
-        tmp = ROOT / "out_verify" / "_tmp.js"
-        tmp.write_bytes(body[:2_000_000])
-        code, out, err = run_cmd([str(jsluice), "urls", str(tmp)], timeout=60)
-        for line in out.splitlines():
-            u = None
+        tmp = work / f"_jsluice_{i}.js"
+        try:
+            tmp.write_bytes(body[:2_000_000])
+            code, out, err = run_cmd([str(jsluice), "urls", str(tmp)], timeout=60)
+            if code not in (0, 1) and not out:
+                meta.setdefault("parse_errors", []).append(f"{ju[:120]}:exit={code}")
+            for line in out.splitlines():
+                u = None
+                try:
+                    j = json.loads(line)
+                    u = j.get("url") or j.get("value")
+                except Exception:  # noqa: BLE001
+                    u = line.strip()
+                nu = canonicalize_url(str(u)) if u else None
+                if nu:
+                    found.append(nu)
+        finally:
             try:
-                j = json.loads(line)
-                u = j.get("url") or j.get("value")
-            except Exception:
-                u = line.strip()
-            nu = canonicalize_url(str(u)) if u else None
-            if nu:
-                found.append(nu)
+                tmp.unlink(missing_ok=True)
+            except Exception:  # noqa: BLE001
+                pass
     meta["ok"] = True
+    meta["urls"] = len(found)
     return found, meta
 
 
@@ -696,7 +722,12 @@ def main() -> int:
     ap.add_argument("--no-iqp", action="store_true", help="关闭 katana -iqp")
     ap.add_argument("--no-aff", action="store_true", help="关闭 katana -aff")
     ap.add_argument("--no-pc", action="store_true", help="关闭 katana -pc")
-    ap.add_argument("--jsluice", action="store_true")
+    ap.add_argument(
+        "--jsluice",
+        action="store_true",
+        help="开启 jsluice AST 抽 URL（deep 编排默认开）",
+    )
+    ap.add_argument("--no-jsluice", action="store_true", help="关闭 jsluice")
     ap.add_argument("--js-extract", action="store_true", default=True, help="内置 JS/API/隐藏域抽取（默认开）")
     ap.add_argument("--no-js-extract", action="store_true", help="关闭内置 JS 抽取")
     ap.add_argument("--js-only", action="store_true", help="只做 JS 抽取，合并进已有 urls/hosts")
@@ -718,18 +749,31 @@ def main() -> int:
     bin_dir: Path = args.bin_dir
     by_source: dict[str, list[str]] = defaultdict(list)
     js_enabled = bool(args.js_extract) and not bool(args.no_js_extract)
+    jsluice_enabled = bool(args.jsluice) and not bool(args.no_jsluice)
 
     if args.js_only:
         base_urls = dedupe_urls(load_lines(args.urls_file) or load_lines(outdir / "urls.txt"))
         extra_hosts = load_lines(args.hosts_file)
         print(
             f"[js-only] urls={len(base_urls)} hosts={len(extra_hosts)} "
-            f"max_js={args.max_js} max_html={args.max_html}",
+            f"max_js={args.max_js} max_html={args.max_html} jsluice={jsluice_enabled}",
             flush=True,
         )
+        js_urls_ast: list[str] = []
+        js_meta: dict = {"skipped": True}
+        if jsluice_enabled:
+            js_urls_ast, js_meta = collect_jsluice(
+                base_urls, bin_dir, limit_js=args.max_js, work_dir=outdir
+            )
+            by_source["jsluice"] = js_urls_ast
+            print(
+                f"[jsluice] fetched_js={js_meta.get('js_fetched')}/{js_meta.get('js_targets')} "
+                f"n={len(js_urls_ast)} err={js_meta.get('error')}",
+                flush=True,
+            )
         js_result = run_js_extract(
             roots=domains,
-            urls=base_urls,
+            urls=dedupe_urls(base_urls + js_urls_ast),
             hosts=extra_hosts,
             max_js=args.max_js,
             max_html=args.max_html,
@@ -752,14 +796,22 @@ def main() -> int:
                             by_source[k] = [str(x) for x in v]
             except Exception:
                 pass
-        all_urls, hosts = merge_js_into_outputs(outdir, domains, base_urls, js_result, by_source)
+        all_urls, hosts = merge_js_into_outputs(
+            outdir, domains, dedupe_urls(base_urls + js_urls_ast), js_result, by_source
+        )
+        step_status = js_result.get("status") or "ok"
+        if jsluice_enabled and not js_meta.get("ok"):
+            step_status = "degraded"
+            js_meta["degraded_reason"] = "jsluice_missing_or_failed"
         summary = {
             "step": "3b",
             "mode": "js-only",
-            "status": js_result.get("status") or "ok",
+            "status": step_status,
             "domains": domains,
             "urls_total": len(all_urls),
             "hosts_total": len(hosts),
+            "jsluice": js_meta,
+            "jsluice_urls": len(js_urls_ast),
             "js_extract": {
                 k: js_result.get(k)
                 for k in (
@@ -803,6 +855,7 @@ def main() -> int:
                 "js_urls": summary["js_urls"],
                 "js_api_urls": summary["js_api_urls"],
                 "js_hosts": summary["js_hosts"],
+                "jsluice_pass2": js_meta,
                 "js_extract_pass2": summary["js_extract"],
                 "status": summary["status"]
                 if summary["status"] in ("failed", "degraded")
@@ -871,11 +924,19 @@ def main() -> int:
 
     js_urls: list[str] = []
     js_meta: dict = {"skipped": True}
-    if args.jsluice:
+    if jsluice_enabled:
         pool = dedupe_urls(hist_urls + crawl_urls)
-        js_urls, js_meta = collect_jsluice(pool, bin_dir)
+        js_urls, js_meta = collect_jsluice(
+            pool, bin_dir, limit_js=args.max_js, work_dir=outdir
+        )
         by_source["jsluice"] = js_urls
-        print(f"[jsluice] fetched_js={js_meta.get('js_fetched')} n={len(js_urls)}", flush=True)
+        print(
+            f"[jsluice] fetched_js={js_meta.get('js_fetched')}/{js_meta.get('js_targets')} "
+            f"n={len(js_urls)} err={js_meta.get('error')}",
+            flush=True,
+        )
+    else:
+        print("[jsluice] skipped", flush=True)
 
     extract_meta: dict = {"skipped": True}
     extract_urls: list[str] = []
@@ -932,6 +993,9 @@ def main() -> int:
     step_status = "ok"
     if js_enabled and extract_meta.get("status") == "degraded":
         step_status = "degraded"
+    if jsluice_enabled and not js_meta.get("ok"):
+        step_status = "degraded"
+        js_meta["degraded_reason"] = "jsluice_missing_or_failed"
     summary = {
         "step": "3b",
         "status": step_status,
@@ -941,7 +1005,7 @@ def main() -> int:
             "katana_depth3_iqp_aff_pc",
             "gau_retries_cdx_sparse_union",
         ],
-        "p1": ["builtin_js_extract_api_hosts"],
+        "p1": ["builtin_js_extract_api_hosts", "jsluice_ast_when_enabled"],
         "domains": domains,
         "urls_raw_sum": raw_n,
         "urls_total": len(all_urls),

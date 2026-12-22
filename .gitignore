@@ -8,6 +8,7 @@ venv/
 # Local rate-limit / runtime state
 .icp_rate_state.json
 step12_auto/.icp_rate_state.json
+**/.shodan_cache/
 *.tmp
 *.bak
 *.log

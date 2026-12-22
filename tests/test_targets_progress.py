@@ -18,6 +18,7 @@ from common.bins import candidate_names, which_tool  # noqa: E402
 from common.progress import STAGE_LABEL, build_progress  # noqa: E402
 from common.runtime import atomic_write_json, read_text, require_safe_bind  # noqa: E402
 from common.snapshot import run_target_key, write_snapshot_and_diff  # noqa: E402
+from pipeline import PROFILES  # noqa: E402
 from targets_store import parse_target_input, target_key  # noqa: E402
 
 
@@ -36,6 +37,15 @@ class TargetParseTests(unittest.TestCase):
         a = target_key(["B公司", "A公司"], ["b.com", "a.com"])
         b = target_key(["A公司", "B公司"], ["a.com", "b.com"])
         self.assertEqual(a, b)
+
+
+class DeepProfileTests(unittest.TestCase):
+    def test_deep_enables_jsluice_and_ip2host(self) -> None:
+        deep = PROFILES["deep"]
+        self.assertTrue(deep.get("step3b_jsluice"))
+        self.assertTrue(deep.get("step6_ip2host"))
+        self.assertFalse(PROFILES["standard"].get("step3b_jsluice"))
+        self.assertFalse(PROFILES["quick"].get("step3b_jsluice"))
 
 
 class ProgressTests(unittest.TestCase):
@@ -59,6 +69,26 @@ class ProgressTests(unittest.TestCase):
         prog = build_progress({"status": "queued"})
         self.assertEqual(prog["percent"], 0)
         self.assertEqual(prog["current"], "排队等待执行")
+
+    def test_finished_run_skips_missing_new_stage(self) -> None:
+        prog = build_progress(
+            {
+                "status": "degraded",
+                "steps": {
+                    "12": {"status": "ok"},
+                    "3": {"status": "ok"},
+                    "3b": {"status": "ok"},
+                    "3bjs": {"status": "ok"},
+                    "45": {"status": "ok"},
+                    "merge": {"status": "ok"},
+                    "6": {"status": "ok"},
+                    "7": {"status": "ok"},
+                },
+            }
+        )
+        by_id = {s["id"]: s["status"] for s in prog["stages"]}
+        self.assertEqual(by_id.get("45js"), "skipped")
+        self.assertEqual(prog["percent"], 100)
 
 
 class SameTargetDiffTests(unittest.TestCase):

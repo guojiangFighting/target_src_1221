@@ -3,10 +3,13 @@
 """从 HTML/JS 抽取接口 URL 与隐藏域名，供步骤 3b 回灌探测。"""
 from __future__ import annotations
 
+import gzip
+import io
 import re
 import ssl
 import urllib.error
 import urllib.request
+import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Iterable
@@ -295,9 +298,27 @@ def fetch_bytes(url: str, timeout: float = 12.0, max_body: int = MAX_BODY) -> tu
     raise urllib.error.URLError(last_err)
 
 
+def _inflate(data: bytes) -> bytes:
+    if data.startswith(b"\x1f\x8b"):
+        try:
+            return gzip.decompress(data)
+        except Exception:  # noqa: BLE001
+            try:
+                return gzip.GzipFile(fileobj=io.BytesIO(data)).read()
+            except Exception:  # noqa: BLE001
+                return data
+    if len(data) >= 2 and data[0] == 0x78 and data[1] in {0x01, 0x5E, 0x9C, 0xDA}:
+        try:
+            return zlib.decompress(data)
+        except Exception:  # noqa: BLE001
+            return data
+    return data
+
+
 def decode_body(data: bytes) -> str:
     if not data:
         return ""
+    data = _inflate(data)
     sample = data[:4096]
     if b"\x00" in sample:
         return ""

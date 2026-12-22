@@ -23,6 +23,11 @@ hosts[]
   → --verify-origin / profile gentle|standard：
        TLS SNI+SAN 命中 → verified_origin
   → --passive-ports：InternetDB（不发 SYN）
+  → --ip2host（gentle/standard 默认开）：
+       仅 verified∪candidate
+       InternetDB hostnames ∪ TLS SAN/CN ∪ PTR
+       同根域 → hosts_from_ip；其余 → hosts_related
+       新主机再 dnsx 一轮（不再二次反查）
   → --scan-ports / profile standard：
        仅 verified∪candidate，T2 + max-rate≤100
   → C 段：verified 优先，否则 candidate；CDN 禁止

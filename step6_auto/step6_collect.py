@@ -7,10 +7,11 @@
   2) CDN 多信号分级 — cdncheck 未命中 ≠ 真实源站
   3) 候选须校验（TLS SAN / Host）才升 verified_origin
   4) 只对候选/已验证源站慢扫与扩 C 段
+  5) 真实 IP 反查（InternetDB/TLS SAN/PTR）→ 同根域回灌
 
 用法:
   python step6_collect.py -f hosts.txt -o out                      # classify
-  python step6_collect.py -f hosts.txt -o out --profile gentle     # +被动端口+源站校验
+  python step6_collect.py -f hosts.txt -o out --profile gentle     # +被动端口+源站校验+反查
   python step6_collect.py -f hosts.txt -o out --profile standard   # +限速主动扫
 """
 from __future__ import annotations
@@ -43,6 +44,25 @@ except Exception:  # noqa: BLE001
     doh_resolve_hosts = None  # type: ignore[assignment]
     fake_ip_ratio = None  # type: ignore[assignment]
     is_untrusted_ip = None  # type: ignore[assignment]
+
+try:
+    from common.ip2host import (
+        infer_roots,
+        run_ip2host,
+        tls_san_probe as shared_tls_san_probe,
+        write_ip2host_outputs,
+    )
+except Exception:  # noqa: BLE001
+    infer_roots = None  # type: ignore[assignment]
+    run_ip2host = None  # type: ignore[assignment]
+    shared_tls_san_probe = None  # type: ignore[assignment]
+    write_ip2host_outputs = None  # type: ignore[assignment]
+
+try:
+    from common.host_ports import load_host_ports, urls_for_host_ports
+except Exception:  # noqa: BLE001
+    load_host_ports = None  # type: ignore[assignment]
+    urls_for_host_ports = None  # type: ignore[assignment]
 
 # CNAME 里常见 CDN/云加速关键字（cdncheck 漏标时的补充信号）
 CDN_CNAME_HINTS = (
@@ -554,17 +574,19 @@ def run_asnmap(seeds: list[str], out_file: Path) -> list[str]:
 
 
 def apply_profile(args: argparse.Namespace) -> None:
-    """启发式档位：classify=只分级；gentle=被动+校验；standard=再加慢扫。"""
+    """启发式档位：classify=只分级；gentle=被动+校验+反查；standard=再加慢扫。"""
     profile = (args.profile or "classify").lower()
     if profile == "gentle":
         args.passive_ports = True
         args.verify_origin = True
+        args.ip2host = True
         if not args.scan_ports:
             args.max_rate = min(args.max_rate, 20)
             args.host_delay = max(args.host_delay, 3.0)
     elif profile == "standard":
         args.passive_ports = True
         args.verify_origin = True
+        args.ip2host = True
         args.scan_ports = True
         args.max_rate = min(args.max_rate, 30)
         args.host_delay = max(args.host_delay, 3.0)
@@ -577,25 +599,14 @@ def apply_profile(args: argparse.Namespace) -> None:
     args.batch_size = max(1, min(int(args.batch_size), 5))
     if str(args.top_ports).isdigit():
         args.top_ports = str(max(1, min(int(args.top_ports), 100)))
-
-
-def host_matches_cert(host: str, sans: list[str]) -> bool:
-    host = host.lower().rstrip(".")
-    if not host or is_ip(host):
-        return False
-    for san in sans:
-        san = san.lower().rstrip(".")
-        if san.startswith("*."):
-            base = san[2:]
-            if host == base or host.endswith("." + base):
-                return True
-        elif host == san or host.endswith("." + san) or san.endswith("." + host):
-            return True
-    return False
+    args.ip2host_max_ips = max(5, min(int(getattr(args, "ip2host_max_ips", 40) or 40), 80))
 
 
 def tls_san_probe(ip: str, host: str, timeout: float = 4.0) -> dict[str, Any]:
     """对候选 IP 做 TLS(SNI=host)，看证书是否覆盖该主机 — CloudFlair/Revelar 共识的轻量版。"""
+    if shared_tls_san_probe is not None:
+        return shared_tls_san_probe(ip, host, timeout=timeout)
+    # 极端情况下 common.ip2host 不可用时的兜底（仍用 DER）
     out: dict[str, Any] = {"ip": ip, "host": host, "ok": False, "sans": [], "error": None}
     try:
         ctx = ssl.create_default_context()
@@ -603,21 +614,11 @@ def tls_san_probe(ip: str, host: str, timeout: float = 4.0) -> dict[str, Any]:
         ctx.verify_mode = ssl.CERT_NONE
         with socket.create_connection((ip, 443), timeout=timeout) as sock:
             with ctx.wrap_socket(sock, server_hostname=host) as ssock:
-                cert = ssock.getpeercert()
-        sans: list[str] = []
-        if cert:
-            for typ, val in cert.get("subjectAltName") or []:
-                if typ.lower() == "dns":
-                    sans.append(val)
-            if not sans:
-                for part in cert.get("subject") or ():
-                    for k, v in part:
-                        if k == "commonName":
-                            sans.append(v)
-        out["sans"] = sans
-        out["ok"] = host_matches_cert(host, sans)
-        if out["ok"]:
-            out["signal"] = "tls_san_match"
+                der = ssock.getpeercert(binary_form=True)
+        if not der:
+            out["error"] = "empty_der"
+            return out
+        out["error"] = "der_parser_unavailable"
     except Exception as exc:  # noqa: BLE001 — 探测失败很常见
         out["error"] = f"{type(exc).__name__}: {exc}"[:160]
     return out
@@ -788,6 +789,27 @@ def main() -> int:
         help="对 candidate_origin 做 TLS SAN 校验，命中升 verified_origin",
     )
     ap.add_argument(
+        "--ip2host",
+        action="store_true",
+        help="对 verified/candidate IP 反查域名（InternetDB/TLS/PTR）并同根域回灌",
+    )
+    ap.add_argument(
+        "--no-ip2host",
+        action="store_true",
+        help="关闭 IP 反查（覆盖 gentle/standard 默认开启）",
+    )
+    ap.add_argument(
+        "--roots-file",
+        type=Path,
+        help="已知根域文件，用于反查归属过滤；缺省则从输入主机推断",
+    )
+    ap.add_argument(
+        "--ip2host-max-ips",
+        type=int,
+        default=40,
+        help="反查最多探测的真实 IP 数（硬顶 80）",
+    )
+    ap.add_argument(
         "--top-ports",
         default="20",
         help="主动扫描 top-ports（默认 20，硬顶 100）",
@@ -825,8 +847,30 @@ def main() -> int:
         type=Path,
         help="跳过 dnsx，直接使用已有解析 JSONL（用于 DoH 等绕过 fake-ip）",
     )
+    ap.add_argument(
+        "--extra-ips-file",
+        type=Path,
+        help="测绘等旁路得到的 IP，并入分级与反查（仍走 CDN/假 IP 过滤）",
+    )
+    ap.add_argument(
+        "--extra-ip-hosts",
+        type=Path,
+        help="IP→主机名 JSON（测绘 hostnames），给 extra IP 补 SNI/归属线索",
+    )
+    ap.add_argument(
+        "--extra-ports-file",
+        type=Path,
+        help="测绘旁路得到的 ip:port，并入被动端口清单（InternetDB 失败时仍可用）",
+    )
+    ap.add_argument(
+        "--extra-host-ports-file",
+        type=Path,
+        help="测绘得到的 host:port，挂到主机名后供探活；IP 端口只作落点观测",
+    )
     args = ap.parse_args()
     apply_profile(args)
+    if args.no_ip2host:
+        args.ip2host = False
 
     hosts = load_hosts(args.hosts_file, args.domain)
     if not hosts and not args.dnsx_jsonl:
@@ -843,7 +887,7 @@ def main() -> int:
     print(
         f"[step6] profile={args.profile} hosts={len(hosts)} "
         f"scan_ports={args.scan_ports} passive={args.passive_ports} "
-        f"verify={args.verify_origin} tools={tool_names}",
+        f"verify={args.verify_origin} ip2host={args.ip2host} tools={tool_names}",
         flush=True,
     )
 
@@ -914,6 +958,36 @@ def main() -> int:
             f"  [dns] WARN dropped {fake_n} fake/private IPs — 勿当真实源站",
             flush=True,
         )
+    extra_ips: list[str] = []
+    if args.extra_ips_file and args.extra_ips_file.exists():
+        extra_ips = [
+            x.strip()
+            for x in args.extra_ips_file.read_text(encoding="utf-8", errors="replace").splitlines()
+            if x.strip() and not x.strip().startswith("#")
+        ]
+    extra_map: dict[str, list[str]] = {}
+    if args.extra_ip_hosts and args.extra_ip_hosts.exists():
+        try:
+            raw_map = json.loads(args.extra_ip_hosts.read_text(encoding="utf-8"))
+            if isinstance(raw_map, dict):
+                extra_map = {str(k): list(v) if isinstance(v, list) else [] for k, v in raw_map.items()}
+        except json.JSONDecodeError:
+            extra_map = {}
+    added_extra = 0
+    for ip in extra_ips:
+        if is_fake_or_private(ip):
+            continue
+        extra_hosts = [h for h in extra_map.get(ip, []) if h]
+        if extra_hosts:
+            ip_hosts.setdefault(ip, set()).update(extra_hosts)
+        if ip not in ips:
+            ips.append(ip)
+            added_extra += 1
+        elif extra_hosts:
+            ip_hosts.setdefault(ip, set()).update(extra_hosts)
+    ips = sorted(set(ips))
+    if added_extra:
+        print(f"  [map] extra测绘 IP +{added_extra} → trusted_ips={len(ips)}", flush=True)
     print(f"  [dns] trusted_ips={len(ips)}", flush=True)
     (outdir / "ips_all.txt").write_text("\n".join(ips) + ("\n" if ips else ""), encoding="utf-8")
 
@@ -950,6 +1024,40 @@ def main() -> int:
         else:
             print("[passive] no candidate IPs", flush=True)
 
+    extra_ports: list[str] = []
+    if args.extra_ports_file and args.extra_ports_file.exists():
+        extra_ports = [
+            x.strip()
+            for x in args.extra_ports_file.read_text(encoding="utf-8", errors="replace").splitlines()
+            if x.strip() and not x.strip().startswith("#") and ":" in x.strip()
+        ]
+        if extra_ports:
+            before = len(passive_hits)
+            passive_hits = list(dict.fromkeys(passive_hits + extra_ports))
+            (outdir / "ports_passive.txt").write_text(
+                "\n".join(passive_hits) + ("\n" if passive_hits else ""), encoding="utf-8"
+            )
+            print(
+                f"  [map] extra测绘 ports +{len(passive_hits) - before} → passive={len(passive_hits)}",
+                flush=True,
+            )
+
+    host_port_lines: list[str] = []
+    if args.extra_host_ports_file and args.extra_host_ports_file.exists():
+        raw_hp = [
+            x.strip()
+            for x in args.extra_host_ports_file.read_text(encoding="utf-8", errors="replace").splitlines()
+            if x.strip()
+        ]
+        host_port_lines = load_host_ports(raw_hp) if load_host_ports else raw_hp
+        (outdir / "host_ports.txt").write_text(
+            "\n".join(host_port_lines) + ("\n" if host_port_lines else ""),
+            encoding="utf-8",
+        )
+        print(f"  [map] host:port {len(host_port_lines)}", flush=True)
+    elif not (outdir / "host_ports.txt").exists():
+        (outdir / "host_ports.txt").write_text("", encoding="utf-8")
+
     verify_probes: list[dict[str, Any]] = []
     if args.verify_origin:
         print("[verify] TLS SAN on candidate_origin (CloudFlair-style light)", flush=True)
@@ -977,6 +1085,129 @@ def main() -> int:
         f"candidate={len(candidate)} verified={len(verified)} untrusted={len(untrusted)}",
         flush=True,
     )
+
+    ip2host_result: dict[str, Any] = {}
+    new_hosts_from_ip: list[str] = []
+    if args.ip2host and run_ip2host is not None and infer_roots is not None:
+        # 只对真实源站候选反查；CDN 不进
+        seed_ips = list(verified or []) + [
+            ip for ip in candidate if ip not in set(verified or [])
+        ]
+        explicit_roots: list[str] = []
+        if args.roots_file and args.roots_file.exists():
+            explicit_roots = load_hosts(args.roots_file, [])
+        roots = infer_roots(hosts, explicit_roots)
+        seed_cap = args.ip2host_max_ips
+        seed_ips = seed_ips[:seed_cap]
+        missing_idb = [ip for ip in seed_ips if ip not in idb_hosts]
+        if missing_idb:
+            print(
+                f"[ip2host] fill InternetDB hostnames for {len(missing_idb)} seed IPs",
+                flush=True,
+            )
+            _, extra_idb = passive_ports_internetdb(
+                missing_idb,
+                outdir / "ip2host_internetdb.jsonl",
+                delay=0.8,
+                max_ips=len(missing_idb),
+            )
+            idb_hosts.update(extra_idb)
+        ip_dns_hosts = {
+            row["ip"]: [h for h in (row.get("hosts") or []) if h and not is_ip(h)]
+            for row in classified
+            if row.get("ip")
+        }
+        print(
+            f"[ip2host] reverse lookup seeds={len(seed_ips)} roots={len(roots)}",
+            flush=True,
+        )
+        ip2host_result = run_ip2host(
+            seed_ips,
+            roots=roots,
+            known_hosts=hosts,
+            idb_host_map=idb_hosts,
+            ip_dns_hosts=ip_dns_hosts,
+            do_ptr=True,
+            do_tls=True,
+            max_ips=seed_cap,
+            delay=0.35,
+        )
+        # 回灌主机硬顶：避免一次反查撑爆后续扫描
+        feedback_host_cap = max(20, min(int(args.max_hosts or 200), 200))
+        all_new = list(ip2host_result.get("new_owned_hosts") or [])
+        new_hosts_from_ip = all_new[:feedback_host_cap]
+        ip2host_result["new_owned_hosts"] = new_hosts_from_ip
+        ip2host_result["new_owned_truncated"] = all_new[feedback_host_cap:]
+        if write_ip2host_outputs is not None:
+            write_ip2host_outputs(outdir, ip2host_result)
+        print(
+            f"  [ip2host] owned={len(ip2host_result.get('owned_hosts') or [])} "
+            f"new={len(new_hosts_from_ip)} "
+            f"related={len(ip2host_result.get('related_hosts') or [])} "
+            f"sources={ip2host_result.get('source_hits')}",
+            flush=True,
+        )
+        # 有限回灌：新主机再解析一轮，扩 IP 分级（不再二次反查，防爆炸）
+        if new_hosts_from_ip:
+            print(f"[ip2host] resolve {len(new_hosts_from_ip)} new owned hosts", flush=True)
+            feedback_jsonl = outdir / "ip2host_feedback_dnsx.jsonl"
+            more_rows = run_dnsx(
+                new_hosts_from_ip,
+                feedback_jsonl,
+                None if args.resolvers == "system" else args.resolvers,
+            )
+            if more_rows and fake_ip_ratio is not None and fake_ip_ratio(more_rows) >= 0.2:
+                if doh_resolve_hosts is not None:
+                    print("  [ip2host] feedback fake-IP high → DoH", flush=True)
+                    more_rows = doh_resolve_hosts(new_hosts_from_ip)
+                    feedback_jsonl.write_text(
+                        "\n".join(json.dumps(r, ensure_ascii=False) for r in more_rows)
+                        + ("\n" if more_rows else ""),
+                        encoding="utf-8",
+                    )
+            more_ip_hosts, _, more_cnames = ips_and_meta_from_dnsx(more_rows)
+            for ip, hs in more_ip_hosts.items():
+                ip_hosts.setdefault(ip, set()).update(hs)
+            for h, cs in more_cnames.items():
+                prev = host_cnames.setdefault(h, [])
+                for c in cs:
+                    if c not in prev:
+                        prev.append(c)
+            known_ip_set = set(ips)
+            fresh_ips = sorted(
+                ip
+                for ip in more_ip_hosts.keys()
+                if ip not in known_ip_set and not is_fake_or_private(ip)
+            )
+            fresh_ip_cap = max(10, min(seed_cap, 40))
+            fresh_ips = fresh_ips[:fresh_ip_cap]
+            if fresh_ips:
+                print(f"  [ip2host] new IPs from feedback={len(fresh_ips)}", flush=True)
+                more_cdn = run_cdncheck(fresh_ips, outdir / "ip2host_feedback_cdncheck.jsonl")
+                more_classified = classify_ips(
+                    fresh_ips,
+                    ip_hosts,
+                    host_cnames,
+                    more_cdn,
+                    shared_threshold=max(2, args.shared_threshold),
+                )
+                classified.extend(more_classified)
+                ips = list(dict.fromkeys(ips + fresh_ips))
+                (outdir / "ips_all.txt").write_text(
+                    "\n".join(ips) + ("\n" if ips else ""), encoding="utf-8"
+                )
+                buckets, nets = write_grade_outputs(outdir, classified)
+                cdn_confirmed = buckets["cdn_confirmed"]
+                cdn_suspect = buckets["cdn_suspect"]
+                candidate = buckets["candidate_origin"]
+                verified = buckets["verified_origin"]
+                untrusted = buckets["untrusted"]
+            hosts = list(dict.fromkeys(hosts + new_hosts_from_ip))
+            (outdir / "hosts_expanded.txt").write_text(
+                "\n".join(hosts) + ("\n" if hosts else ""), encoding="utf-8"
+            )
+    elif args.ip2host and run_ip2host is None:
+        print("[ip2host] module unavailable, skipped", flush=True)
 
     # 端口目标：verified 优先，否则 candidate
     prefer_scan = verified or candidate
@@ -1049,14 +1280,15 @@ def main() -> int:
 
     live_urls: list[str] = []
     if args.httpx:
-        print("[httpx] probing (rate-limited)", flush=True)
-        if port_hits:
-            httpx_targets = list(port_hits)
-        else:
-            httpx_targets = []
-            for h in hosts:
-                httpx_targets.append(f"https://{h}")
-                httpx_targets.append(f"http://{h}")
+        print("[httpx] probing hostnames first, then host:port / ip:port", flush=True)
+        httpx_targets: list[str] = []
+        for h in hosts:
+            httpx_targets.append(f"https://{h}")
+            httpx_targets.append(f"http://{h}")
+        if host_port_lines and urls_for_host_ports:
+            httpx_targets.extend(urls_for_host_ports(host_port_lines))
+        httpx_targets.extend(port_hits)
+        httpx_targets = list(dict.fromkeys(httpx_targets))
         live_urls = run_httpx_targets(httpx_targets, outdir / "httpx.jsonl")
         (outdir / "live_urls.txt").write_text(
             "\n".join(live_urls) + ("\n" if live_urls else ""), encoding="utf-8"
@@ -1075,10 +1307,10 @@ def main() -> int:
         "status": dns_status,
         "heuristic": (
             "passive-first → multi-signal CDN grade → TLS-SAN verify → "
-            "optional slow active scan on verified/candidate only"
+            "ip2host reverse on verified/candidate → optional slow active scan"
         ),
         "profile": args.profile,
-        "strategy": "dnsx → multi-signal CDN grade → verify/passive → optional slow port",
+        "strategy": "dnsx → CDN grade → verify/passive → ip2host → optional slow port",
         "hosts_in": len(hosts),
         "ips_total": len(ips),
         "confidence_counts": conf_counts,
@@ -1090,8 +1322,14 @@ def main() -> int:
         "nets_c_candidate": len(nets),
         "ports_passive": len(passive_hits),
         "ports_open": len(port_hits),
+        "host_ports": len(host_port_lines),
         "live_urls": len(live_urls),
         "asn_cidrs": len(asn_cidrs),
+        "ip2host": bool(args.ip2host),
+        "ip2host_owned": len(ip2host_result.get("owned_hosts") or []),
+        "ip2host_new": len(new_hosts_from_ip),
+        "ip2host_related": len(ip2host_result.get("related_hosts") or []),
+        "ip2host_sources": ip2host_result.get("source_hits") or {},
         "port_engine": port_engine,
         "scan_ports": bool(args.scan_ports),
         "passive_ports": bool(args.passive_ports),
@@ -1110,6 +1348,7 @@ def main() -> int:
             "默认不主动扫；--profile gentle|standard 或 --scan-ports",
             "C 段只从 verified（优先）或 candidate 生成",
             "主动扫 rate 硬顶 100 pps，top-ports 硬顶 100",
+            "ip2host 仅对 verified/candidate；CDN IP 不反查；related 不进主池",
         ],
         "tools": tools,
         "outputs": {
@@ -1119,6 +1358,8 @@ def main() -> int:
             "ports": str(outdir / "ports.txt"),
             "ports_passive": str(outdir / "ports_passive.txt"),
             "origin_verify": str(outdir / "origin_verify.json"),
+            "hosts_from_ip": str(outdir / "hosts_from_ip.txt"),
+            "ip2host": str(outdir / "ip2host.json"),
         },
     }
     (outdir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")

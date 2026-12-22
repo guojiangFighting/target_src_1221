@@ -8,24 +8,27 @@
 | profile | 做什么 |
 |---------|--------|
 | `classify`（默认） | 解析 + CDN 多信号分级 |
-| `gentle` | + InternetDB 被动端口 + TLS SAN 源站校验 |
+| `gentle` | + InternetDB 被动端口 + TLS SAN 源站校验 + IP 反查 |
 | `standard` | + 限速主动扫（仅 verified/candidate） |
 
 ```powershell
 python step6_collect.py -f hosts.txt -o out
-python step6_collect.py -f hosts.txt -o out --profile gentle
+python step6_collect.py -f hosts.txt -o out --profile gentle --roots-file roots.txt
 python step6_collect.py -f hosts.txt -o out --profile standard --top-ports 20
 
 # 手动组合
-python step6_collect.py -f hosts.txt -o out --verify-origin --passive-ports
+python step6_collect.py -f hosts.txt -o out --verify-origin --passive-ports --ip2host
 python step6_collect.py -f hosts.txt -o out --scan-ports --nmap-timing T1 --max-rate 10 --host-delay 5
 ```
+
+反查输出：`hosts_from_ip.txt`（同根域）/ `hosts_related.txt`（邻居）/ `ip2host.json`。
 
 ## 关键改动
 
 1. **端口默认关闭**；`max-rate` 硬顶 100、`top-ports` 硬顶 100。
 2. **多信号分级** + 可选 `verified_origin`（TLS SAN，非「cdncheck 取反」）。
 3. **被动优先**（InternetDB）；主动扫只打 verified/candidate；CDN 不进 C 段。
+4. **真实 IP 反查**：InternetDB / TLS SAN / PTR → 同根域回灌；CDN IP 不反查。
 
 ## 依赖
 

@@ -93,7 +93,7 @@
 | 项 | 结论 | 理由 |
 |----|------|------|
 | **4. 与步骤3主机 diff → 纯新增子域** | **滞后，现在不做** | 用户裁定：所有 diff 类操作一律后置。回灌先整表输出 `hosts_from_urljs.txt`，差集/打新 diff 等统一放到后续阶段。 |
-| **5. 按扩展名拆分（urls_by_ext/js.txt）** | **暂缓，除非开 jsluice** | 资产清单主需求是 urls+hosts；拆扩展名主要为喂 JS 分析。未默认开 jsluice 时收益低。 |
+| **5. 按扩展名拆分（urls_by_ext/js.txt）** | **暂缓** | deep 已默认 jsluice，并用 `pick_js_urls` 优先业务 JS；全量按扩展名拆分仍非必需。 |
 | **6. gau 超时/provider 子集** | **可选稳定性小刀（与 diff 无关）** | 被动源易慢；限 provider/超时属稳定项。按需再做，不与 diff 绑在一起。 |
 
 **冻结：** 任何 `diff` / `known-hosts` 差集 / 跨步骤打新对比 → **全部滞后，当前步骤 3b 不实现。**

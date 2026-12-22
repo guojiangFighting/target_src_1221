@@ -115,6 +115,8 @@ function renderKpis() {
     ["根域", c.roots ?? "—"],
     ["子域", c.subdomains ?? "—"],
     ["主机池", c.host_pool ?? "—"],
+    ["证书主机", c.cert_hosts ?? c.hosts_45 ?? "—"],
+    ["主机端口", c.host_ports ?? "—"],
     ["JS隐藏域", c.js_hosts ?? "—"],
     ["JS接口", c.js_api_urls ?? "—"],
     ["表内资产", c.hosts_inventory ?? (state.inv?.assets || []).length ?? "—"],
@@ -122,9 +124,10 @@ function renderKpis() {
     ["确认存活", c.confirmed_live ?? c.live_urls ?? "—"],
     ["可测站点", c.display_eligible ?? "—"],
     ["隐藏噪声", c.hidden_noise ?? "—"],
-    ["新增主机", inc.hosts?.added_count ?? "—"],
-    ["新增可测", inc.display_added_count ?? inc.display_urls?.added_count ?? "—"],
-    ["IP", ip.ips_total ?? "—"],
+    ["打新主机", inc.daxin?.new_hosts?.length ?? (inc.prev_run ? (inc.hosts?.added_count ?? "—") : "基线")],
+    ["打新证书名", inc.prev_run ? (inc.cert_hosts?.added_count ?? "—") : "基线"],
+    ["打新可达", inc.daxin?.reachable ?? "—"],
+    ["当前落点IP", ip.ips_total ?? "—"],
   ];
   $("kpiRow").innerHTML = items
     .map(([k, v]) => `<div class="kpi"><span>${esc(k)}</span><b>${esc(v)}</b></div>`)
@@ -141,20 +144,46 @@ function renderIncrement() {
   }
   panel.hidden = false;
   const prev = inc.prev_run;
-  $("incrementHint").textContent = prev ? `对比 ${prev}` : "首次收集";
+  $("incrementHint").textContent = prev ? `对比 ${prev}` : "首次收集 · 基线";
   if (!prev) {
-    body.innerHTML = `<p class="muted">这是该目标的首次收集，暂无对比基线。下次任务会列出新增主机、链接和可测站点。</p>`;
+    body.innerHTML = `<p class="muted">这是该目标的首次收集，只建立基线。下次每日增量才做打新：先确认新主机状态码，再分析 JS 与 sourcemap。</p>`;
     return;
   }
-  const block = (title, key, addedOverride) => {
-    const row = inc[key] || {};
-    const added = addedOverride || row.added || [];
-    const addedCount = addedOverride ? addedOverride.length : (row.added_count || 0);
-    const sample = added.slice(0, 12).map((x) => `<li>${esc(x)}</li>`).join("") || "<li>无新增</li>";
-    return `<div class="inc-col"><h3>${esc(title)} +${addedCount} / -${row.removed_count || 0}</h3><ul>${sample}</ul></div>`;
-  };
-  const displayAdded = inc.display_added || inc.display_urls?.added || [];
-  body.innerHTML = `<div class="inc-grid">${block("主机", "hosts")}${block("链接", "urls")}${block("可测站点", "display_urls", displayAdded)}</div>`;
+  const daxin = inc.daxin || {};
+  if (daxin.mode === "baseline") {
+    body.innerHTML = `<p class="muted">${esc(daxin.note || "首次收集只建立基线。下次每日增量才做打新。")}</p>`;
+    return;
+  }
+  const addedHosts = (inc.hosts?.added || []).slice(0, 12);
+  const addedCerts = (inc.cert_hosts?.added || []).slice(0, 12);
+  const addedPorts = (inc.host_ports?.added || []).slice(0, 12);
+  const hostLinesSnap = addedHosts.map((x) => `<li>${esc(x)}</li>`).join("") || "<li>无新增主机名</li>";
+  const certLines = addedCerts.map((x) => `<li>${esc(x)}</li>`).join("") || "<li>无新增证书名</li>";
+  const portLines = addedPorts.map((x) => `<li>${esc(x)}</li>`).join("") || "<li>无新增主机端口</li>";
+  if (!daxin.mode) {
+    const addedHostCount = inc.hosts?.added_count ?? addedHosts.length ?? 0;
+    const addedCertCount = inc.cert_hosts?.added_count ?? addedCerts.length ?? 0;
+    const addedLive = inc.display_added_count ?? inc.live_urls?.added_count ?? 0;
+    body.innerHTML = `<div class="inc-grid">
+      <div class="inc-col"><h3>新增主机名 +${esc(addedHostCount)}</h3><ul>${hostLinesSnap}</ul></div>
+      <div class="inc-col"><h3>新增证书名 +${esc(addedCertCount)}</h3><ul>${certLines}</ul></div>
+      <div class="inc-col"><h3>新增主机端口</h3><ul>${portLines}</ul></div>
+    </div>
+    <p class="muted">这次跑次还没有打新探测记录。可测新增 ${esc(addedLive)}。IP 只作为当前落点，不进入打新主列表。下一轮每日增量会先确认新主机状态码（含 40x），再分析 JS 与 sourcemap。</p>`;
+    return;
+  }
+  const probes = daxin.probes || [];
+  const probeLines = probes.slice(0, 16).map((p) => {
+    const st = p.status == null ? (p.error || "无状态码") : String(p.status);
+    return `<li>${esc(p.host)} · ${esc(st)}</li>`;
+  }).join("") || "<li>无新增主机</li>";
+  const apiLines = (daxin.js_api_urls || []).slice(0, 12).map((x) => `<li>${esc(x)}</li>`).join("") || "<li>无新增接口</li>";
+  const hostLines = (daxin.js_hosts || []).slice(0, 12).map((x) => `<li>${esc(x)}</li>`).join("") || "<li>无新增隐藏域</li>";
+  body.innerHTML = `<div class="inc-grid">
+    <div class="inc-col"><h3>新增主机名 +${esc(inc.hosts?.added_count ?? 0)} · 可达 ${esc(daxin.reachable ?? 0)} / ${esc((daxin.new_hosts || []).length)}</h3><ul>${probeLines}</ul></div>
+    <div class="inc-col"><h3>新增证书名 +${esc(inc.cert_hosts?.added_count ?? 0)}</h3><ul>${certLines}</ul></div>
+    <div class="inc-col"><h3>JS 接口 +${esc((daxin.js_api_urls || []).length)} · map ${esc(daxin.maps_parsed || 0)}</h3><ul>${apiLines}${hostLines}</ul></div>
+  </div>`;
 }
 
 function renderChips() {
@@ -334,7 +363,9 @@ function renderTargets() {
     .map((t) => {
       const inc = t.last_increment || {};
       const incText =
-        inc.hosts_added == null ? "尚无增量对比" : `上次新增主机 ${inc.hosts_added} · 可测 ${inc.live_added ?? 0}`;
+        inc.hosts_added == null
+          ? "尚无基线对比"
+          : `上次新增主机名 ${inc.hosts_added} · 证书名 ${inc.cert_hosts_added ?? 0} · 可测 ${inc.live_added ?? 0}`;
       return `<div class="target-row">
         <div>
           <b>${esc(t.name)}</b>

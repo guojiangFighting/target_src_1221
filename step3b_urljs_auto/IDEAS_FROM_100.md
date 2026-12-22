@@ -26,7 +26,7 @@
 | **lc/gau** (~5.2k) | 多源被动；失败要兜底 | retries；稀疏 CDX 并集；**禁用 `--fp`**（本机空结果） |
 | **projectdiscovery/httpx** (~10.7k) | 探活列表喂爬虫 | `--live` / 自动 httpx；hist 主机扩种子 |
 | **s0md3v/uro** / **xnl-h4ck3r/urless** | 去追踪参数再去重 | 内置 `TRACKING_PARAMS` |
-| **BishopFox/jsluice** (~2k) | AST 抽 URL/密钥 | `--jsluice` 可选 |
+| **BishopFox/jsluice** (~2k) | AST 抽 URL/密钥 | deep 默认 `--jsluice`；缺二进制 → degraded |
 | **Threezh1/JSFinder** / **SubDomainizer** | JS/页面抽主机回灌 | `hosts_from_urljs.txt` |
 
 ## 明确不学
@@ -43,7 +43,8 @@ roots
   → hist: gau（稀疏则 ∪ CDX）
   → hosts(from hist) ∪ www ∪ seeds → httpx 活站
   → katana -jc -iqp -aff -pc -d 3
-  → 可选 jsluice
+  → jsluice AST（deep 默认；优先 app/main/chunk）
+  → 内置 js_extract
   → canonicalize → urls.txt + hosts_from_urljs.txt
 ```
 

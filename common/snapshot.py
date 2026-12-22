@@ -28,6 +28,38 @@ def _lines(path: Path) -> list[str]:
     return [ln.strip() for ln in path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
 
 
+CERT_SOURCES = ("tlsx", "crtsh", "shodan")
+
+
+def _cert_hosts(outdir: Path) -> list[str]:
+    by_source = _read_json(outdir / "step_45" / "by_source.json")
+    hosts: list[str] = []
+    if isinstance(by_source, dict):
+        for key in CERT_SOURCES:
+            for item in by_source.get(key) or []:
+                h = str(item).strip().lower().rstrip(".")
+                if h:
+                    hosts.append(h)
+    if not hosts:
+        hosts = _lines(outdir / "step_45" / "hosts.txt")
+    return sorted(set(hosts))
+
+
+def _host_ports(outdir: Path) -> list[str]:
+    try:
+        from common.host_ports import load_host_ports
+    except Exception:  # noqa: BLE001
+        load_host_ports = None  # type: ignore[assignment]
+    lines = (
+        _lines(outdir / "step_6" / "host_ports.txt")
+        or _lines(outdir / "step_45" / "host_ports.txt")
+        or _lines(outdir / "merged" / "host_ports.txt")
+    )
+    if load_host_ports is None:
+        return sorted(set(lines))
+    return load_host_ports(lines)
+
+
 def _display_urls(outdir: Path, classify: Any) -> list[str]:
     listed = _lines(outdir / "step_7" / "display_urls.txt")
     if listed:
@@ -63,6 +95,8 @@ def build_snapshot(outdir: Path) -> dict[str, Any]:
         "captured_at": utc_now(),
         "run_id": outdir.name,
         "hosts": sorted(set(hosts)),
+        "cert_hosts": _cert_hosts(outdir),
+        "host_ports": _host_ports(outdir),
         "urls": sorted(set(urls)),
         "live_urls": sorted(set(live)),
         "display_urls": sorted(set(display)),
@@ -83,7 +117,7 @@ def diff_snapshots(prev: dict[str, Any] | None, cur: dict[str, Any]) -> dict[str
         "cur_run": cur.get("run_id"),
         "compared_at": utc_now(),
     }
-    for key in ("hosts", "urls", "live_urls", "display_urls", "classified_urls"):
+    for key in ("hosts", "cert_hosts", "host_ports", "urls", "live_urls", "display_urls", "classified_urls"):
         a, b = _set(prev, key), _set(cur, key)
         added = sorted(b - a)
         removed = sorted(a - b)
@@ -96,8 +130,10 @@ def diff_snapshots(prev: dict[str, Any] | None, cur: dict[str, Any]) -> dict[str
         }
     display_added = out.get("display_urls", {}).get("added_count") or 0
     live_added = out["live_urls"]["added_count"]
+    cert_added = (out.get("cert_hosts") or {}).get("added_count") or 0
     out["score"] = (
         out["hosts"]["added_count"] * 3
+        + cert_added * 4
         + (display_added or live_added) * 5
         + out["urls"]["added_count"]
     )
@@ -115,13 +151,9 @@ def run_target_key(outdir: Path) -> str:
     return f"e:{ents}|r:{rs}"
 
 
-def write_snapshot_and_diff(outdir: Path, runs_root: Path) -> dict[str, Any]:
-    snap = build_snapshot(outdir)
+def find_prev_snapshot(outdir: Path, runs_root: Path) -> dict[str, Any] | None:
     key = run_target_key(outdir)
-    snap["target_key"] = key
-    (outdir / "snapshot.json").write_text(json.dumps(snap, ensure_ascii=False, indent=2), encoding="utf-8")
-    prev = None
-    candidates = []
+    candidates: list[Path] = []
     if runs_root.exists():
         for p in runs_root.iterdir():
             if not p.is_dir() or p.name == outdir.name:
@@ -133,9 +165,19 @@ def write_snapshot_and_diff(outdir: Path, runs_root: Path) -> dict[str, Any]:
             sp = p / "snapshot.json"
             if sp.exists():
                 candidates.append(sp)
-    if candidates:
-        candidates.sort(key=lambda x: x.stat().st_mtime, reverse=True)
-        prev = _read_json(candidates[0])
+    if not candidates:
+        return None
+    candidates.sort(key=lambda x: x.stat().st_mtime, reverse=True)
+    prev = _read_json(candidates[0])
+    return prev if isinstance(prev, dict) else None
+
+
+def write_snapshot_and_diff(outdir: Path, runs_root: Path) -> dict[str, Any]:
+    snap = build_snapshot(outdir)
+    key = run_target_key(outdir)
+    snap["target_key"] = key
+    (outdir / "snapshot.json").write_text(json.dumps(snap, ensure_ascii=False, indent=2), encoding="utf-8")
+    prev = find_prev_snapshot(outdir, runs_root)
     diff = diff_snapshots(prev if isinstance(prev, dict) else None, snap)
     diff["target_key"] = key
     (outdir / "diff.json").write_text(json.dumps(diff, ensure_ascii=False, indent=2), encoding="utf-8")
