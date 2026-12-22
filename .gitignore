@@ -7,7 +7,7 @@ venv/
 
 # Local rate-limit / runtime state
 .icp_rate_state.json
-step12_auto/.icp_rate_state.json
+data/.icp_rate_state.json
 **/.shodan_cache/
 *.tmp
 *.bak
@@ -25,17 +25,18 @@ step12_auto/.icp_rate_state.json
 **/out*/
 **/runs/
 **/screenshots/
-step3_auto/**/_*.jsonl
-step3_auto/**/_*.txt
+collectors/**/_*.jsonl
+collectors/**/_*.txt
 
 # Local Asset Desk state
-step8_auto/queue_state.json
-step8_auto/targets.json
-step8_auto/schedule.json
+data/queue_state.json
+data/targets.json
+data/schedule.json
 
 # Secrets
-step45_auto/**/provider-config*.yaml
-step45_auto/**/*.key
+research/certs/**/provider-config*.yaml
+research/certs/**/*.key
+data/**/*.key
 **/.env
 **/provider-config.yaml
 **/provider-config*.yaml

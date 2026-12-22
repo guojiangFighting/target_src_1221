@@ -10,8 +10,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "step45_auto"))
-sys.path.insert(0, str(ROOT / "step8_auto"))
+sys.path.insert(0, str(ROOT / "collectors"))
+sys.path.insert(0, str(ROOT / "desk"))
 
 from common.runtime import load_dotenv  # noqa: E402
 from common.shodan_client import (  # noqa: E402
@@ -28,7 +28,7 @@ from common.shodan_client import (  # noqa: E402
     parse_match,
     rank_roots,
 )
-from step45_collect import resolve_engines  # noqa: E402
+from certs import resolve_engines  # noqa: E402
 from pipeline import PROFILES  # noqa: E402
 
 

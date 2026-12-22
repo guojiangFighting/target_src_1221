@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 _FS_LOCK = threading.RLock()
 
 WORKSPACE = Path(__file__).resolve().parents[1]
-DEFAULT_DATA = WORKSPACE / "step8_auto"
+DEFAULT_DATA = WORKSPACE / "data"
 
 
 def env_str(name: str, default: str = "") -> str:
@@ -28,6 +28,8 @@ def load_dotenv(*paths: Path, override: bool = False) -> list[str]:
     loaded: list[str] = []
     candidates = list(paths) or [
         WORKSPACE / ".env",
+        WORKSPACE / "data" / ".env",
+        WORKSPACE / "desk" / ".env",
         WORKSPACE / "step8_auto" / ".env",
         WORKSPACE / "step45_auto" / ".env",
     ]
@@ -62,7 +64,11 @@ def load_dotenv(*paths: Path, override: bool = False) -> list[str]:
 
 def data_dir() -> Path:
     raw = env_str("STEP8_DATA")
-    path = Path(raw).expanduser() if raw else DEFAULT_DATA
+    if raw:
+        path = Path(raw).expanduser()
+    else:
+        legacy = WORKSPACE / "step8_auto"
+        path = DEFAULT_DATA if DEFAULT_DATA.exists() or not legacy.exists() else legacy
     path.mkdir(parents=True, exist_ok=True)
     return path
 

@@ -28,9 +28,36 @@ def candidate_names(name: str) -> list[str]:
     return out
 
 
+def workspace_root() -> Path:
+    return Path(__file__).resolve().parents[1]
+
+
+def default_bin_dirs() -> list[Path]:
+    root = workspace_root()
+    dirs = [root / "tools" / "bin"]
+    for legacy in (
+        "collectors",
+        "step12_auto",
+        "step3_auto",
+        "step3b_urljs_auto",
+        "step45_auto",
+        "step6_auto",
+        "step7_auto",
+    ):
+        cand = root / legacy / "bin"
+        if cand.exists():
+            dirs.append(cand)
+    return dirs
+
+
 def which_tool(name: str, *bin_dirs: Path) -> Path | None:
     names = candidate_names(name)
-    for base in bin_dirs:
+    search = [Path(p) for p in bin_dirs if p] or default_bin_dirs()
+    if bin_dirs:
+        for extra in default_bin_dirs():
+            if extra not in search:
+                search.append(extra)
+    for base in search:
         if not base:
             continue
         for fname in names:

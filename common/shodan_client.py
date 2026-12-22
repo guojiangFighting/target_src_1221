@@ -83,7 +83,12 @@ def default_cache_dir() -> Path:
     env = (os.environ.get("SHODAN_CACHE_DIR") or "").strip()
     if env:
         return Path(env)
-    return Path(__file__).resolve().parents[1] / "step45_auto" / ".shodan_cache"
+    root = Path(__file__).resolve().parents[1]
+    preferred = root / "data" / ".shodan_cache"
+    legacy = root / "step45_auto" / ".shodan_cache"
+    if preferred.exists() or not legacy.exists():
+        return preferred
+    return legacy
 
 
 def env_int(name: str, default: int) -> int:

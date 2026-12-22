@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "step8_auto"))
+sys.path.insert(0, str(ROOT / "desk"))
 
 from common.bins import candidate_names, which_tool  # noqa: E402
 from common.progress import STAGE_LABEL, build_progress  # noqa: E402

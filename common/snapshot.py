@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from common.layout import artifact, stage_dir
+
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -32,7 +34,7 @@ CERT_SOURCES = ("tlsx", "crtsh", "shodan")
 
 
 def _cert_hosts(outdir: Path) -> list[str]:
-    by_source = _read_json(outdir / "step_45" / "by_source.json")
+    by_source = _read_json(artifact(outdir, "45", "by_source.json"))
     hosts: list[str] = []
     if isinstance(by_source, dict):
         for key in CERT_SOURCES:
@@ -41,7 +43,7 @@ def _cert_hosts(outdir: Path) -> list[str]:
                 if h:
                     hosts.append(h)
     if not hosts:
-        hosts = _lines(outdir / "step_45" / "hosts.txt")
+        hosts = _lines(artifact(outdir, "45", "hosts.txt"))
     return sorted(set(hosts))
 
 
@@ -51,8 +53,8 @@ def _host_ports(outdir: Path) -> list[str]:
     except Exception:  # noqa: BLE001
         load_host_ports = None  # type: ignore[assignment]
     lines = (
-        _lines(outdir / "step_6" / "host_ports.txt")
-        or _lines(outdir / "step_45" / "host_ports.txt")
+        _lines(artifact(outdir, "6", "host_ports.txt"))
+        or _lines(artifact(outdir, "45", "host_ports.txt"))
         or _lines(outdir / "merged" / "host_ports.txt")
     )
     if load_host_ports is None:
@@ -61,7 +63,7 @@ def _host_ports(outdir: Path) -> list[str]:
 
 
 def _display_urls(outdir: Path, classify: Any) -> list[str]:
-    listed = _lines(outdir / "step_7" / "display_urls.txt")
+    listed = _lines(artifact(outdir, "7", "display_urls.txt"))
     if listed:
         return listed
     if not isinstance(classify, list):
@@ -83,8 +85,8 @@ def _display_urls(outdir: Path, classify: Any) -> list[str]:
 def build_snapshot(outdir: Path) -> dict[str, Any]:
     hosts = _lines(outdir / "merged" / "host_pool_all.txt") or _lines(outdir / "merged" / "host_pool.txt")
     urls = _lines(outdir / "merged" / "url_pool.txt")
-    live = _lines(outdir / "step_7" / "live_urls.txt")
-    classify = _read_json(outdir / "step_7" / "classify.json") or []
+    live = _lines(artifact(outdir, "7", "live_urls.txt"))
+    classify = _read_json(artifact(outdir, "7", "classify.json")) or []
     classified_urls = []
     if isinstance(classify, list):
         classified_urls = [str(r.get("url") or "") for r in classify if isinstance(r, dict) and r.get("url")]

@@ -11,8 +11,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "step8_auto"))
-sys.path.insert(0, str(ROOT / "step7_auto"))
+sys.path.insert(0, str(ROOT / "desk"))
+sys.path.insert(0, str(ROOT / "collectors"))
 
 from common.http_classify import (  # noqa: E402
     apply_quality,
