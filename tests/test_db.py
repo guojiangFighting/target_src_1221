@@ -96,6 +96,25 @@ class SchemaAndStoreTests(unittest.TestCase):
         )
         self.assertIsNotNone(prev)
         self.assertEqual(prev["run_id"], run_ok)
+        db.save_snapshot(
+            run_partial,
+            {
+                "run_id": run_partial,
+                "target_key": "e:|r:unit.test",
+                "scope_hash": "abc123",
+                "complete_scope": True,
+                "pipeline_status": "degraded",
+                "captured_at": "2026-12-23T02:00:00Z",
+                "hosts": ["b.unit.test"],
+            },
+        )
+        prev_degraded = db.find_prev_complete_snapshot(
+            target_key="e:|r:unit.test",
+            scope_hash="abc123",
+            exclude_run_id="test_db_next",
+        )
+        self.assertIsNotNone(prev_degraded)
+        self.assertEqual(prev_degraded["run_id"], run_partial)
         db.execute("DELETE FROM runs WHERE run_id = %s", (run_ok,))
         db.execute("DELETE FROM runs WHERE run_id = %s", (run_partial,))
 

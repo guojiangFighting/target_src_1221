@@ -18,16 +18,16 @@
 
 ```text
 # 编辑主体名单（必须是工商全称）
-copy entities.example.txt entities.txt
+cp entities.example.txt entities.txt
 
 # 默认引擎 icpcli，拉 web + app + mapp
-python step12_collect.py -f entities.txt -o out
+python3 collectors/icp.py -f entities.txt -o out
 
 # 只要根域名
-python step12_collect.py -f entities.txt -o out --types web
+python3 collectors/icp.py -f entities.txt -o out --types web
 
-# 改用本地 ymicp（先另开终端启动 bin\icpApi-rs.exe）
-python step12_collect.py -f entities.txt -o out --engine ymicp
+# 改用本地 ymicp（先另开终端启动 ymicp HTTP 服务）
+python3 collectors/icp.py -f entities.txt -o out --engine ymicp
 ```
 
 输出：

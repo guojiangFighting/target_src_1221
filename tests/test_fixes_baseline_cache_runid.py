@@ -45,17 +45,26 @@ class BaselineIntegrityTests(unittest.TestCase):
             self.assertIsNotNone(prev)
             self.assertEqual(prev["run_id"], "complete")
 
-    def test_degraded_run_is_not_baseline(self) -> None:
+    def test_degraded_full_run_is_baseline(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            old = _run_dir(root, "old", ["old.example.com"])
-            write_snapshot_and_diff(old, root)
             degraded = _run_dir(root, "degraded", ["old.example.com", "new.example.com"])
             diff = write_snapshot_and_diff(degraded, root, pipeline_status="degraded")
-            self.assertFalse(diff["baseline_written"])
-            self.assertFalse((degraded / "snapshot.json").exists())
+            self.assertTrue(diff["baseline_written"])
+            self.assertTrue((degraded / "snapshot.json").exists())
             nxt = _run_dir(root, "next", ["old.example.com"])
-            self.assertEqual(find_prev_snapshot(nxt, root)["run_id"], "old")
+            prev = find_prev_snapshot(nxt, root)
+            self.assertIsNotNone(prev)
+            self.assertEqual(prev["run_id"], "degraded")
+
+    def test_failed_run_is_not_baseline(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            failed = _run_dir(root, "failed", ["old.example.com"])
+            diff = write_snapshot_and_diff(failed, root, pipeline_status="failed")
+            self.assertFalse(diff["baseline_written"])
+            self.assertFalse((failed / "snapshot.json").exists())
+            self.assertTrue((failed / "partial_snapshot.json").exists())
 
     def test_profile_scope_does_not_cross_match(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -230,7 +230,9 @@ def find_prev_snapshot(outdir: Path, runs_root: Path) -> dict[str, Any] | None:
             snap = _read_json(sp)
             if not isinstance(snap, dict):
                 continue
-            if snap.get("complete_scope") is not True or snap.get("pipeline_status") != "ok":
+            if snap.get("complete_scope") is not True:
+                continue
+            if str(snap.get("pipeline_status") or "ok") not in {"ok", "degraded"}:
                 continue
             if snap.get("scope_hash") != want_scope:
                 continue
@@ -251,7 +253,8 @@ def write_snapshot_and_diff(
 ) -> dict[str, Any]:
     snap = build_snapshot(outdir)
     key, profile, scope = snapshot_scope(outdir)
-    baseline_ok = bool(complete_scope and pipeline_status == "ok")
+    # 完整跑次即使部分源降级，也写成基线；后续跑次按这份库存打新。
+    baseline_ok = bool(complete_scope and str(pipeline_status or "") in {"ok", "degraded"})
     snap["target_key"] = key
     snap["profile"] = profile
     snap["scope_hash"] = scope

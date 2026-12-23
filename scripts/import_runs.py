@@ -34,8 +34,7 @@ def main() -> int:
     print(
         "complete",
         db.fetch_val(
-            "SELECT COUNT(*) FROM snapshots WHERE complete_scope = TRUE AND pipeline_status = %s",
-            ("ok",),
+            "SELECT COUNT(*) FROM snapshots WHERE complete_scope = TRUE AND pipeline_status IN ('ok', 'degraded')"
         ),
     )
     return 0

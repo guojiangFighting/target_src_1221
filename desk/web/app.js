@@ -20,6 +20,7 @@ const state = {
   valueFilter: "",
   priorityOnly: false,
   showNoise: false,
+  entityFilter: "",
   selectedKey: "",
   visibleLimit: PAGE_SIZE,
   logOffset: 0,
@@ -35,15 +36,16 @@ const state = {
   filterValue: "",
   filterPriority: false,
   filterNoise: false,
+  filterEntity: "",
   filterQ: "",
   filterRows: null,
 };
 
 const TITLES = {
-  assets: ["打新资产", "只展示相对上次基线的变化；完整库存见基线资产"],
-  baseline: ["基线资产", "最近一次完整采集的全部资产与价值评分"],
+  assets: ["打新资产", "右上角选跑次。只展示相对上次基线的变化；完整库存见基线资产"],
+  baseline: ["基线资产", "右上角按主体选择最近一次完整采集"],
   scans: ["扫描任务", "进度按收集阶段描述，不展示内部步骤编号"],
-  new: ["添加目标", "公司全称或根域即可开始尽量全的初步收集"],
+  new: ["添加目标", "一行一个主体；多家公司可分别入库，再用右上角下拉切换"],
 };
 
 const STATUS_LABEL = {
@@ -57,19 +59,51 @@ const STATUS_LABEL = {
 };
 
 const SOURCE_LABEL = {
-  root: "根域",
-  subdomain: "子域",
-  urljs: "历史链接",
-  js: "JS 隐藏域",
+  root: "备案 icpcli",
+  icp: "备案 icpcli",
+  subdomain: "子域名收集",
+  crtsh: "crt.sh",
+  hackertarget: "HackerTarget",
+  otx: "AlienVault OTX",
+  urljs: "历史链接与爬取",
+  hist: "gau+cdx",
+  crawl: "katana",
+  js: "JS分析",
+  jsluice: "jsluice",
+  js_extract: "JS抽取",
+  js_hosts: "JS隐藏域",
   plat: "协作平台",
   github: "GitHub",
   gitee: "Gitee",
+  gitlab: "GitLab",
+  gitcode: "GitCode",
+  sourcegraph: "Sourcegraph",
+  grepapp: "grep.app",
   postman: "Postman",
   swaggerhub: "SwaggerHub",
   apifox: "Apifox",
+  apipost: "ApiPost",
+  showdoc: "ShowDoc",
+  eolink: "Eolink",
+  stoplight: "Stoplight",
+  readme: "ReadMe",
+  docs: "公开文档",
   step45: "证书测绘",
-  host_pool: "主机池",
-  classify: "探活分类",
+  tlsx: "tlsx",
+  uncover: "uncover",
+  ip2host: "IP反查",
+  host_pool: "主机池汇总",
+  classify: "httpx探活",
+};
+
+const NOISE_LABEL = {
+  catchall: "泛响应",
+  soft_404: "软404",
+  placeholder: "占位页",
+  redirect_alias: "跳转别名",
+  protocol_error: "协议错误",
+  waf: "拦截页",
+  evidence_only: "仅证据",
 };
 
 const BUCKET_LABEL = {
@@ -141,15 +175,32 @@ function bucketLabel(bucket) {
   return BUCKET_LABEL[bucket] || bucket || "—";
 }
 
+function oneSourceLabel(src) {
+  const raw = String(src || "");
+  if (!raw) return "";
+  if (SOURCE_LABEL[raw]) return SOURCE_LABEL[raw];
+  if (raw.startsWith("subfinder:")) return "subfinder:" + raw.slice(10);
+  if (raw.startsWith("active:")) return "dnsx:" + raw.slice(7);
+  return raw;
+}
+
 function sourceLabel(a) {
+  if (a?.source_label) return a.source_label;
   const names = [];
-  const primary = a?.source;
-  if (primary) names.push(SOURCE_LABEL[primary] || primary);
-  for (const src of a?.platform_sources || []) {
-    const label = SOURCE_LABEL[src] || src;
+  for (const src of a?.sources || []) {
+    const label = oneSourceLabel(src);
     if (label && !names.includes(label)) names.push(label);
   }
-  return names.join(" / ") || "—";
+  const primary = a?.source;
+  if (primary) {
+    const label = oneSourceLabel(primary);
+    if (label && !names.includes(label)) names.push(label);
+  }
+  for (const src of a?.platform_sources || []) {
+    const label = oneSourceLabel(src);
+    if (label && !names.includes(label)) names.push(label);
+  }
+  return names.join(" · ") || "—";
 }
 
 function assetKey(a) {
@@ -208,8 +259,10 @@ function isNoiseAsset(a) {
 }
 
 function scopeAssets() {
-  const assets = state.inv?.assets || [];
-  return state.view === "assets" ? assets.filter((a) => a.is_new) : assets;
+  let assets = state.inv?.assets || [];
+  if (state.view === "assets") assets = assets.filter((a) => a.is_new);
+  if (state.entityFilter) assets = assets.filter((a) => (a.entity || "") === state.entityFilter);
+  return assets;
 }
 
 function filteredAssets() {
@@ -221,6 +274,7 @@ function filteredAssets() {
     state.filterValue === state.valueFilter &&
     state.filterPriority === state.priorityOnly &&
     state.filterNoise === state.showNoise &&
+    state.filterEntity === state.entityFilter &&
     state.filterQ === q
   ) {
     return state.filterRows;
@@ -231,7 +285,7 @@ function filteredAssets() {
     if (state.priorityOnly && !a.priority) return false;
     if (!state.showNoise && isNoiseAsset(a)) return false;
     if (!q) return true;
-    const blob = [a.host, a.url, a.title, a.bucket, a.quality_label, a.reach_label, a.value_label, a.source, a.evidence_url, ...(a.tech || []), ...(a.platform_sources || [])]
+    const blob = [a.host, a.url, a.title, a.bucket, a.quality_label, a.reach_label, a.value_label, a.source, a.source_label, a.entity, a.evidence_url, ...(a.tech || []), ...(a.sources || []), ...(a.platform_sources || [])]
       .join(" ")
       .toLowerCase();
     return blob.includes(q);
@@ -241,6 +295,7 @@ function filteredAssets() {
   state.filterValue = state.valueFilter;
   state.filterPriority = state.priorityOnly;
   state.filterNoise = state.showNoise;
+  state.filterEntity = state.entityFilter;
   state.filterQ = q;
   state.filterRows = rows;
   return rows;
@@ -260,17 +315,20 @@ function renderKpis() {
   const inc = state.inv?.increment || {};
   const inp = state.inv?.input || {};
   const run = currentRun();
-  const inputLabel = (inp.entities || []).length
-    ? (inp.entities || []).join("、")
+  const entities = inp.entities || [];
+  const inputLabel = entities.length
+    ? entities.join("、")
     : ((inp.roots_input || []).length ? (inp.roots_input || []).join("、") : (run?.title || ""));
   const ctx = $("contextLine");
   if (inputLabel || state.runId) {
     ctx.hidden = false;
-    ctx.textContent = [inputLabel, state.runId].filter(Boolean).join(" · ");
+    const pick = state.view === "baseline" ? "右上角按主体切换" : "右上角按跑次切换";
+    ctx.textContent = [inputLabel, state.entityFilter, state.runId, pick].filter(Boolean).join(" · ");
   } else {
     ctx.hidden = true;
     ctx.textContent = "";
   }
+  renderEntityChips();
   const incremental = state.view === "assets";
   const scope = scopeAssets();
   const countReach = (v) => scope.filter((a) => a.reach === v).length;
@@ -305,11 +363,15 @@ function renderKpis() {
         ["JS 接口", c.js_api_urls ?? "—"],
         ["平台主机", c.hosts_plat ?? "—"],
         ["平台 URL", c.urls_plat ?? "—"],
+        ["APP", c.apps ?? "—"],
+        ["小程序", c.miniprograms ?? "—"],
         ["当前落点 IP", ip.ips_total ?? "—"],
         ["基线对比", inc.prev_run ? "已有基线" : "首次基线"],
       ]
     : [
         ["根域", c.roots ?? "—"],
+        ["APP", c.apps ?? "—"],
+        ["小程序", c.miniprograms ?? "—"],
         ["子域", c.subdomains ?? "—"],
         ["主机池", c.host_pool ?? "—"],
         ["证书主机", c.cert_hosts ?? "—"],
@@ -328,6 +390,85 @@ function renderKpis() {
 
 function listHtml(items, emptyText) {
   return (items || []).map((x) => `<li>${esc(x)}</li>`).join("") || `<li>${esc(emptyText)}</li>`;
+}
+
+function currentEntities() {
+  const fromInput = state.inv?.input?.entities || [];
+  const fromAssets = [...new Set((state.inv?.assets || []).map((a) => a.entity).filter(Boolean))];
+  const names = [...fromInput];
+  for (const name of fromAssets) {
+    if (!names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+function renderEntityChips() {
+  const box = $("entityChips");
+  if (!box) return;
+  const names = currentEntities();
+  if (names.length < 2) {
+    box.hidden = true;
+    box.innerHTML = "";
+    if (state.entityFilter) {
+      state.entityFilter = "";
+      invalidateFilter();
+    }
+    return;
+  }
+  box.hidden = false;
+  const chips = [
+    `<button type="button" class="chip ${!state.entityFilter ? "on" : ""}" data-entity="" aria-pressed="${!state.entityFilter}">全部主体 · ${names.length}</button>`,
+    ...names.map((name) => {
+      const on = state.entityFilter === name;
+      return `<button type="button" class="chip ${on ? "on" : ""}" data-entity="${esc(name)}" aria-pressed="${on}">${esc(name)}</button>`;
+    }),
+  ];
+  box.innerHTML = chips.join("");
+}
+
+function icpLines(items, emptyText) {
+  return (items || []).map((x) => `<li>${esc(x)}</li>`).join("") || `<li class="muted">${esc(emptyText)}</li>`;
+}
+
+function renderIcpProducts() {
+  const panel = $("icpPanel");
+  const body = $("icpBody");
+  const hint = $("icpHint");
+  if (!panel || !body) return;
+  const products = state.inv?.icp_products || {};
+  const entity = state.entityFilter;
+  const scoped = entity && products.by_entity && products.by_entity[entity] ? products.by_entity[entity] : products;
+  const apps = scoped.apps || [];
+  const miniprograms = scoped.miniprograms || [];
+  const quickapps = scoped.quickapps || [];
+  const total = apps.length + miniprograms.length + quickapps.length;
+  if (!state.inv || !total) {
+    panel.hidden = true;
+    body.innerHTML = "";
+    return;
+  }
+  panel.hidden = false;
+  if (hint) hint.textContent = `来源：${products.source_label || "备案 icpcli"}`;
+  body.innerHTML = `<div class="inc-grid">
+    <div class="inc-col"><h3>APP · ${esc(apps.length)}</h3><ul>${icpLines(apps, "本次备案未返回 APP")}</ul></div>
+    <div class="inc-col"><h3>小程序 · ${esc(miniprograms.length)}</h3><ul>${icpLines(miniprograms, "本次备案未返回小程序")}</ul></div>
+    <div class="inc-col"><h3>快应用 · ${esc(quickapps.length)}</h3><ul>${icpLines(quickapps, "本次备案未返回快应用")}</ul></div>
+  </div>
+  <p class="muted">这些名称来自第一次主体备案调研，以文字列在本区。</p>`;
+}
+
+function renderNoiseHelp() {
+  const el = $("noiseBreak");
+  if (!el) return;
+  const counts = state.inv?.noise_counts || {};
+  const labels = state.inv?.noise_labels || NOISE_LABEL;
+  const parts = Object.keys(labels)
+    .filter((k) => counts[k])
+    .map((k) => `${labels[k] || NOISE_LABEL[k] || k} ${counts[k]}`);
+  const hidden = state.inv?.counts?.hidden_noise;
+  el.textContent = parts.length
+    ? `本次隐藏 ${hidden ?? parts.length} 条：${parts.join(" · ")}`
+    : (hidden ? `本次隐藏 ${hidden} 条噪声页` : "本次没有隐藏的噪声页");
 }
 
 function renderIncrement() {
@@ -405,7 +546,7 @@ function renderChips() {
     `<button type="button" class="chip ${state.valueFilter === "medium" ? "on" : ""}" data-value="medium" aria-pressed="${state.valueFilter === "medium"}">中价值 · ${count((a) => a.value_level === "medium")}</button>`,
     `<button type="button" class="chip ${state.valueFilter === "low" ? "on" : ""}" data-value="low" aria-pressed="${state.valueFilter === "low"}">普通 · ${count((a) => a.value_level === "low")}</button>`,
     `<button type="button" class="chip ${state.priorityOnly ? "on" : ""}" data-priority="1" aria-pressed="${state.priorityOnly}">只看重点 · ${count((a) => a.priority)}</button>`,
-    `<button type="button" class="chip ${state.showNoise ? "on" : ""}" data-noise="1" aria-pressed="${state.showNoise}">含噪声 · ${noise}</button>`,
+    `<button type="button" class="chip ${state.showNoise ? "on" : ""}" data-noise="1" aria-pressed="${state.showNoise}">含噪声页 · ${noise}</button>`,
   ];
   $("bucketChips").innerHTML = chips.join("");
 }
@@ -430,6 +571,7 @@ function rowHtml(a, i) {
     <td class="host" title="${esc(a.url || main)}">${esc(main)}</td>
     <td><span class="reach ${reachClass}">${esc(a.reach_label || "未探测")}</span>${a.status != null ? ` <span class="http ${statusClass(a.status)}" title="HTTP ${esc(st)}">${esc(st)}</span>` : ""}</td>
     <td><span class="value ${esc(a.value_level || "low")}"><b>${esc(a.value_score ?? "—")}</b> ${esc(a.value_label || "")}</span></td>
+    <td class="cell-clip source" title="${esc(sourceLabel(a))}">${esc(sourceLabel(a))}</td>
     <td class="tags">${tags}</td>
     <td class="cell-clip" title="${esc(a.title)}">${esc(a.title || "—")}<small class="tech">${esc(tech)}</small></td>
   </tr>`;
@@ -454,7 +596,7 @@ function renderTable() {
     const emptyText = state.loadingInv
       ? "正在读取库存…"
       : (all ? "无匹配资产" : (state.view === "assets" ? "本次没有新增资产；可切换到基线资产查看完整库存" : "无匹配资产"));
-    body.innerHTML = `<tr><td colspan="5" class="empty">${emptyText}</td></tr>`;
+    body.innerHTML = `<tr><td colspan="6" class="empty">${emptyText}</td></tr>`;
     moreBtn.hidden = true;
     return;
   }
@@ -502,7 +644,9 @@ function renderDrawer(a) {
       <b>标题</b><span>${esc(a.title || "—")}</span>
       <b>服务</b><span>${esc(a.webserver || "—")}</span>
       <b>技术</b><span>${esc((a.tech || []).join(", ") || "—")}</span>
+      <b>主体</b><span>${esc(a.entity || "—")}</span>
       <b>来源</b><span>${esc(sourceLabel(a))}</span>
+      <b>质量原因</b><span>${esc(a.quality_reason || "—")}</span>
       <b>证据</b><span>${a.evidence_url ? `<a href="${esc(a.evidence_url)}" target="_blank" rel="noopener noreferrer">${esc(a.evidence_url)}</a>` : "—"}</span>
     </div>
     <pre class="raw">${esc(JSON.stringify(a, null, 2))}</pre>`;
@@ -621,6 +765,8 @@ function renderTargets() {
 
 function renderInventory() {
   renderKpis();
+  renderIcpProducts();
+  renderNoiseHelp();
   renderIncrement();
   renderChips();
   renderTable();
@@ -679,7 +825,12 @@ async function loadInventory() {
     renderKpis();
     renderIncrement();
     $("bucketChips").innerHTML = "";
-    $("assetRows").innerHTML = `<tr><td colspan="5" class="empty">选择跑次或添加目标</td></tr>`;
+    if ($("entityChips")) {
+      $("entityChips").hidden = true;
+      $("entityChips").innerHTML = "";
+    }
+    if ($("icpPanel")) $("icpPanel").hidden = true;
+    $("assetRows").innerHTML = `<tr><td colspan="6" class="empty">选择跑次或添加目标</td></tr>`;
     $("btnMoreRows").hidden = true;
     renderDrawer(null);
     return;
@@ -699,13 +850,14 @@ async function loadInventory() {
     } else {
       setInvStatus("");
     }
+    state.loadingInv = false;
     renderInventory();
   } catch (err) {
     if (seq !== state.invSeq) return;
     state.inv = null;
     invalidateFilter();
     setInvStatus("库存读取失败：" + err.message + "。可点刷新重试。", "bad");
-    $("assetRows").innerHTML = `<tr><td colspan="5" class="empty">库存读取失败</td></tr>`;
+    $("assetRows").innerHTML = `<tr><td colspan="6" class="empty">库存读取失败</td></tr>`;
   } finally {
     if (seq === state.invSeq) state.loadingInv = false;
   }
@@ -722,6 +874,7 @@ async function selectRun(id) {
   state.valueFilter = "";
   state.priorityOnly = false;
   state.showNoise = false;
+  state.entityFilter = "";
   state.visibleLimit = PAGE_SIZE;
   $("q").value = "";
   $("logBox").textContent = "";
@@ -790,6 +943,7 @@ async function createScan(ev) {
     daily: $("daily").checked,
     start: true,
     force: $("force").checked,
+    split: !!$("splitTargets")?.checked,
   };
   $("btnStart").disabled = true;
   $("composeMsg").textContent = "提交中…";
@@ -799,7 +953,8 @@ async function createScan(ev) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    $("composeMsg").textContent = data.run?.message || `已入库 ${data.target?.name || ""}`;
+    const n = (data.targets || []).length || 1;
+    $("composeMsg").textContent = data.run?.message || (n > 1 ? `已入库 ${n} 个主体，可在右上角切换` : `已入库 ${data.target?.name || ""}`);
     await loadRuns();
     await loadTargets();
     setView("scans");
@@ -924,6 +1079,14 @@ function bindEvents() {
     else if (btn.dataset.value) state.valueFilter = state.valueFilter === btn.dataset.value ? "" : btn.dataset.value;
     invalidateFilter();
     renderChips();
+    resetTableWindow();
+  };
+  $("entityChips").onclick = (ev) => {
+    const btn = ev.target.closest(".chip");
+    if (!btn) return;
+    state.entityFilter = btn.dataset.entity || "";
+    invalidateFilter();
+    renderInventory();
     resetTableWindow();
   };
   $("assetRows").onclick = (ev) => {

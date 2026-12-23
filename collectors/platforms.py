@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""平台面：GitHub / Gitee / Postman / SwaggerHub / Apifox 公开资产收集。"""
+"""平台面：代码托管、公开代码搜索、API 文档站的公开资产收集。"""
 from __future__ import annotations
 
 import argparse
@@ -24,8 +24,9 @@ if str(WORKSPACE) not in sys.path:
 from common.assets import dedupe_hosts, dedupe_urls, read_lines, write_lines  # noqa: E402
 from common.platform_extract import (  # noqa: E402
     company_hit_has_scope,
+    doc_source_of,
     dump_jsonl,
-    extract_apifox_urls,
+    extract_doc_urls,
     extract_from_json,
     extract_hosts,
     extract_urls,
@@ -33,13 +34,17 @@ from common.platform_extract import (  # noqa: E402
     github_raw_url,
     leak_hints,
     openapi_hosts_and_urls,
+    parse_sourcegraph_stream,
+    strip_html,
     swaggerhub_spec_urls,
+    swaggerhub_url_allowed,
 )
 from common.runtime import load_dotenv  # noqa: E402
 
 USER_AGENT = "src-targetsGet-plat/1.0 (+authorized asset recon)"
 GITHUB_LANGS = ("JSON", "JavaScript", "Python", "Java", "Go", "YAML", "Markdown", "XML")
 MAX_BODY = 1_500_000
+RETRYABLE_HTTP = {0, 408, 425, 429, 500, 502, 503, 504}
 
 
 def utc_now() -> str:
@@ -85,6 +90,37 @@ def http_request(
         return 0, {}, str(exc)
 
 
+def _retry_wait(code: int, body: str, attempt: int) -> float:
+    text = (body or "").lower()
+    if code in {403, 429} or "rate limit" in text:
+        return min(32.0, 8.0 * (attempt + 1))
+    return min(12.0, 1.5 * (2**attempt))
+
+
+def http_request_retry(
+    url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    data: bytes | None = None,
+    timeout: int = 20,
+    method: str | None = None,
+    attempts: int = 4,
+) -> tuple[int, dict[str, str], str]:
+    last = (0, {}, "")
+    for i in range(max(1, attempts)):
+        code, hdrs, body = http_request(
+            url, headers=headers, data=data, timeout=timeout, method=method
+        )
+        last = (code, hdrs, body)
+        retryable = code in RETRYABLE_HTTP or (
+            code == 403 and "rate limit" in (body or "").lower()
+        )
+        if not retryable or i + 1 >= attempts:
+            return last
+        time.sleep(_retry_wait(code, body, i))
+    return last
+
+
 class Collector:
     def __init__(
         self,
@@ -103,6 +139,14 @@ class Collector:
         gitee_pages: int,
         swagger_specs: int,
         apifox_docs: int,
+        enable_gitlab: bool = False,
+        enable_sourcegraph: bool = False,
+        enable_grepapp: bool = False,
+        enable_gitcode: bool = False,
+        gitlab_projects: int = 8,
+        sourcegraph_queries: int = 6,
+        grepapp_queries: int = 6,
+        gitcode_repos: int = 8,
     ) -> None:
         self.roots = roots
         self.entities = entities
@@ -113,6 +157,10 @@ class Collector:
             "postman": enable_postman,
             "swaggerhub": enable_swaggerhub,
             "apifox": enable_apifox,
+            "gitlab": enable_gitlab,
+            "sourcegraph": enable_sourcegraph,
+            "grepapp": enable_grepapp,
+            "gitcode": enable_gitcode,
         }
         self.github_queries = github_queries
         self.raw_files = raw_files
@@ -120,6 +168,10 @@ class Collector:
         self.gitee_pages = gitee_pages
         self.swagger_specs = swagger_specs
         self.apifox_docs = apifox_docs
+        self.gitlab_projects = gitlab_projects
+        self.sourcegraph_queries = sourcegraph_queries
+        self.grepapp_queries = grepapp_queries
+        self.gitcode_repos = gitcode_repos
         self.tokens = github_tokens()
         self.token_i = 0
         self.by_source: dict[str, list[str]] = defaultdict(list)
@@ -193,7 +245,7 @@ class Collector:
                     "seen_at": utc_now(),
                 }
             )
-        for doc in extract_apifox_urls(text):
+        for doc in extract_doc_urls(text):
             if doc not in self.doc_seeds:
                 self.doc_seeds.append(doc)
 
@@ -316,8 +368,10 @@ class Collector:
         token = (os.environ.get("GITEE_TOKEN") or "").strip()
         attempted = False
         failed = False
+        ok_pages = 0
         repos: list[str] = []
-        queries = list(self.roots) + [e for e in self.entities if e]
+        # 主体名更容易命中公开 issue；根域检索放后面，降低前半段被限流后整源失败的概率。
+        queries = [e for e in self.entities if e] + list(self.roots)
         for query in queries:
             for page in range(1, max(1, self.gitee_pages) + 1):
                 attempted = True
@@ -326,11 +380,12 @@ class Collector:
                 if token:
                     params["access_token"] = token
                 url = "https://gitee.com/api/v5/search/issues?" + urllib.parse.urlencode(params)
-                time.sleep(0.8)
-                code, _, body = http_request(url)
+                time.sleep(1.6)
+                code, _, body = http_request_retry(url)
                 if code != 200:
                     failed = True
                     health["reason"] = f"http_{code}"
+                    print(f"  [gitee] query failed q={query!r} page={page} http={code}", flush=True)
                     break
                 try:
                     items = json.loads(body)
@@ -338,6 +393,7 @@ class Collector:
                     failed = True
                     health["reason"] = "bad_json"
                     break
+                ok_pages += 1
                 if not isinstance(items, list) or not items:
                     break
                 company_query = query not in self.roots
@@ -367,8 +423,8 @@ class Collector:
             url = f"https://gitee.com/api/v5/repos/{full_name}/readme"
             if params:
                 url += "?" + urllib.parse.urlencode(params)
-            time.sleep(0.5)
-            code, _, body = http_request(url)
+            time.sleep(0.8)
+            code, _, body = http_request_retry(url, attempts=3)
             if code != 200:
                 continue
             text = body
@@ -394,9 +450,10 @@ class Collector:
             )
         health["count"] = len(self.by_source.get("gitee") or [])
         health["repos"] = len(repos)
+        health["ok_pages"] = ok_pages
         if not attempted:
             health["status"] = "skipped"
-        elif failed and health["count"] == 0:
+        elif failed and ok_pages == 0:
             health["status"] = "degraded"
         elif failed:
             health["status"] = "degraded"
@@ -595,22 +652,24 @@ class Collector:
                 {"query": query, "limit": 10, "specType": "API"}
             )
             time.sleep(0.5)
-            code, _, body = http_request(url)
+            code, _, body = http_request_retry(url)
             if code != 200:
                 failed = True
                 health["reason"] = f"http_{code}"
-                break
+                continue
             try:
                 payload = json.loads(body)
             except json.JSONDecodeError:
                 failed = True
                 health["reason"] = "bad_json"
-                break
+                continue
             company_query = query not in self.roots
             spec_urls = swaggerhub_spec_urls(payload)
             for spec_url in spec_urls:
                 if fetched >= self.swagger_specs:
                     break
+                if not swaggerhub_url_allowed(spec_url):
+                    continue
                 time.sleep(0.4)
                 scode, _, sbody = http_request(spec_url, headers={"Accept": "application/json"})
                 fetched += 1
@@ -643,8 +702,486 @@ class Collector:
         self.source_health["swaggerhub"] = health
         print(f"  [swaggerhub] hosts={health['count']} specs={health['specs']}", flush=True)
 
+    def _search_terms(self) -> list[str]:
+        terms: list[str] = []
+        for raw in list(self.roots) + [e for e in self.entities if e]:
+            text = str(raw or "").strip()
+            if text and text not in terms:
+                terms.append(text)
+            if text in self.roots and "." in text:
+                label = text.split(".", 1)[0].strip()
+                if label and label not in terms:
+                    terms.append(label)
+        return terms
+
+    def _gitlab_headers(self) -> dict[str, str]:
+        token = (os.environ.get("GITLAB_TOKEN") or "").strip()
+        if not token:
+            return {}
+        return {"PRIVATE-TOKEN": token}
+
+    def _gitcode_token(self) -> str:
+        return (
+            os.environ.get("GITCODE_TOKEN")
+            or os.environ.get("ATOMGIT_TOKEN")
+            or ""
+        ).strip()
+
+    def _gitcode_headers(self) -> dict[str, str]:
+        token = self._gitcode_token()
+        if not token:
+            return {"Accept": "application/json"}
+        return {"Accept": "application/json", "Authorization": "Bearer " + token}
+
+    def run_gitlab(self) -> None:
+        health = {"status": "skipped", "count": 0, "projects": 0, "reason": ""}
+        if not self.enable["gitlab"]:
+            health["reason"] = "profile"
+            self.source_health["gitlab"] = health
+            return
+        attempted = False
+        failed = False
+        # GitLab.com 对带点根域和较长中文主体检索目前会 500，改用根域主标签。
+        queries: list[str] = []
+        for root in self.roots:
+            label = root.split(".", 1)[0].strip()
+            if label and label not in queries:
+                queries.append(label)
+        for entity in self.entities:
+            text = str(entity or "").strip()
+            if text and text not in queries:
+                queries.append(text)
+        seen: set[int] = set()
+        headers = self._gitlab_headers()
+        ok_queries = 0
+        for query in queries:
+            if ok_queries and any("\u4e00" <= ch <= "\u9fff" for ch in query):
+                continue
+            attempted = True
+            url = "https://gitlab.com/api/v4/projects?" + urllib.parse.urlencode(
+                {
+                    "search": query,
+                    "simple": "true",
+                    "per_page": min(20, max(1, self.gitlab_projects)),
+                    "visibility": "public",
+                }
+            )
+            time.sleep(1.2)
+            code, _, body = http_request_retry(url, headers=headers, attempts=3)
+            if code != 200:
+                print(f"  [gitlab] search failed q={query!r} http={code}", flush=True)
+                failed = True
+                health["reason"] = f"http_{code}"
+                continue
+            try:
+                items = json.loads(body)
+            except json.JSONDecodeError:
+                failed = True
+                health["reason"] = "bad_json"
+                continue
+            if not isinstance(items, list):
+                continue
+            ok_queries += 1
+            company_query = query not in self.roots
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                pid = item.get("id")
+                if not isinstance(pid, int) or pid in seen:
+                    continue
+                if health["projects"] >= self.gitlab_projects:
+                    break
+                seen.add(pid)
+                health["projects"] += 1
+                web_url = str(item.get("web_url") or "")
+                blob = json.dumps(item, ensure_ascii=False)
+                self.add_text(
+                    "gitlab",
+                    blob,
+                    query=query,
+                    evidence_url=web_url,
+                    extra={"repo": str(item.get("path_with_namespace") or "")},
+                    require_scope_for_company=company_query,
+                )
+                branch = str(item.get("default_branch") or "main")
+                readme = (
+                    f"https://gitlab.com/api/v4/projects/{pid}/repository/files/"
+                    f"README.md/raw?ref={urllib.parse.quote(branch)}"
+                )
+                time.sleep(0.4)
+                rcode, _, rbody = http_request_retry(
+                    readme, headers={**headers, "Accept": "text/plain"}, attempts=3
+                )
+                if rcode == 200 and rbody:
+                    self.add_text(
+                        "gitlab",
+                        rbody,
+                        query=query,
+                        evidence_url=web_url or readme,
+                        extra={"repo": str(item.get("path_with_namespace") or ""), "path": "README.md"},
+                        require_scope_for_company=company_query,
+                    )
+        token = (os.environ.get("GITLAB_TOKEN") or "").strip()
+        if token:
+            for root in self.roots:
+                url = "https://gitlab.com/api/v4/search?" + urllib.parse.urlencode(
+                    {"scope": "blobs", "search": root}
+                )
+                time.sleep(1.2)
+                code, _, body = http_request_retry(url, headers=headers)
+                if code != 200:
+                    failed = True
+                    health["reason"] = f"blob_http_{code}"
+                    continue
+                try:
+                    blobs = json.loads(body)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(blobs, list):
+                    continue
+                for blob in blobs[:20]:
+                    if not isinstance(blob, dict):
+                        continue
+                    text = str(blob.get("data") or "")
+                    evidence = str(blob.get("path") or "")
+                    self.add_text(
+                        "gitlab",
+                        text,
+                        query=root,
+                        evidence_url=evidence,
+                        extra={"path": str(blob.get("path") or "")},
+                    )
+        health["count"] = len(self.by_source.get("gitlab") or [])
+        health["ok_queries"] = ok_queries
+        if not attempted:
+            health["status"] = "skipped"
+        elif ok_queries == 0:
+            health["status"] = "degraded"
+        else:
+            health["status"] = "ok" if health["count"] else "empty"
+            if failed:
+                health["partial_fail"] = True
+        self.source_health["gitlab"] = health
+        print(f"  [gitlab] hosts={health['count']} projects={health['projects']}", flush=True)
+
+    def run_sourcegraph(self) -> None:
+        health = {"status": "skipped", "count": 0, "queries": 0, "matches": 0, "reason": ""}
+        if not self.enable["sourcegraph"]:
+            health["reason"] = "profile"
+            self.source_health["sourcegraph"] = health
+            return
+        attempted = False
+        failed = False
+        queries = list(self.roots)[: max(1, self.sourcegraph_queries)]
+        raw_budget = min(12, max(4, self.sourcegraph_queries * 2))
+        raw_fetched = 0
+        for query in queries:
+            attempted = True
+            health["queries"] += 1
+            q = f'"{query}" count:12'
+            url = "https://sourcegraph.com/.api/search/stream?" + urllib.parse.urlencode(
+                {"q": q, "v": "V3"}
+            )
+            time.sleep(1.0)
+            code, _, body = http_request_retry(
+                url, headers={"Accept": "text/event-stream"}, timeout=40, attempts=3
+            )
+            if code != 200:
+                failed = True
+                health["reason"] = f"http_{code}"
+                print(f"  [sourcegraph] query failed q={query!r} http={code}", flush=True)
+                continue
+            matches = parse_sourcegraph_stream(body)
+            health["matches"] += len(matches)
+            for match in matches:
+                repo = match.get("repository") or ""
+                path = match.get("path") or ""
+                evidence = f"https://sourcegraph.com/{repo}/-/blob/{path}" if repo and path else url
+                text = match.get("text") or ""
+                if text:
+                    self.add_text(
+                        "sourcegraph",
+                        text,
+                        query=query,
+                        evidence_url=evidence,
+                        extra={"repo": repo, "path": path},
+                    )
+                if repo and path and raw_fetched < raw_budget:
+                    raw_url = f"https://sourcegraph.com/{repo}/-/raw/{path}"
+                    time.sleep(0.3)
+                    rcode, _, rbody = http_request(
+                        raw_url, headers={"Accept": "text/plain"}, timeout=20
+                    )
+                    raw_fetched += 1
+                    if rcode == 200 and rbody:
+                        self.add_text(
+                            "sourcegraph",
+                            rbody,
+                            query=query,
+                            evidence_url=evidence,
+                            extra={"repo": repo, "path": path},
+                        )
+        health["count"] = len(self.by_source.get("sourcegraph") or [])
+        health["raw_files"] = raw_fetched
+        if not attempted:
+            health["status"] = "skipped"
+        elif failed and health["count"] == 0:
+            health["status"] = "degraded"
+        elif failed:
+            health["status"] = "degraded"
+        else:
+            health["status"] = "ok" if health["count"] else "empty"
+        self.source_health["sourcegraph"] = health
+        print(
+            f"  [sourcegraph] hosts={health['count']} queries={health['queries']} matches={health['matches']}",
+            flush=True,
+        )
+
+    def run_grepapp(self) -> None:
+        health = {"status": "skipped", "count": 0, "queries": 0, "hits": 0, "reason": ""}
+        if not self.enable["grepapp"]:
+            health["reason"] = "profile"
+            self.source_health["grepapp"] = health
+            return
+        attempted = False
+        failed = False
+        queries = list(self.roots)[: max(1, self.grepapp_queries)]
+        headers = {
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
+            "Accept": "application/json",
+        }
+        for query in queries:
+            attempted = True
+            health["queries"] += 1
+            url = "https://grep.app/api/search?" + urllib.parse.urlencode({"q": query})
+            time.sleep(1.4)
+            code, _, body = http_request_retry(url, headers=headers, attempts=4)
+            if code != 200:
+                failed = True
+                health["reason"] = f"http_{code}"
+                print(f"  [grepapp] query failed q={query!r} http={code}", flush=True)
+                continue
+            try:
+                payload = json.loads(body)
+            except json.JSONDecodeError:
+                failed = True
+                health["reason"] = "bad_json"
+                continue
+            hits = ((payload.get("hits") or {}) if isinstance(payload, dict) else {}).get("hits") or []
+            if not isinstance(hits, list):
+                continue
+            health["hits"] += len(hits)
+            for hit in hits:
+                if not isinstance(hit, dict):
+                    continue
+                repo_raw = hit.get("repo")
+                if isinstance(repo_raw, dict):
+                    repo = str(repo_raw.get("raw") or repo_raw.get("name") or "")
+                else:
+                    repo = str(repo_raw or "")
+                path_raw = hit.get("path")
+                if isinstance(path_raw, dict):
+                    path = str(path_raw.get("raw") or "")
+                else:
+                    path = str(path_raw or "")
+                content = hit.get("content")
+                snippet = ""
+                if isinstance(content, dict):
+                    snippet = str(content.get("snippet") or "")
+                elif content:
+                    snippet = str(content)
+                text = strip_html(snippet)
+                evidence = (
+                    f"https://github.com/{repo}/blob/master/{path}"
+                    if repo and path
+                    else f"https://grep.app/search?q={urllib.parse.quote(query)}"
+                )
+                self.add_text(
+                    "grepapp",
+                    text + "\n" + repo + "\n" + path,
+                    query=query,
+                    evidence_url=evidence,
+                    extra={"repo": repo, "path": path},
+                )
+        health["count"] = len(self.by_source.get("grepapp") or [])
+        if not attempted:
+            health["status"] = "skipped"
+        elif failed and health["count"] == 0:
+            health["status"] = "degraded"
+        elif failed:
+            health["status"] = "degraded"
+        else:
+            health["status"] = "ok" if health["count"] else "empty"
+        self.source_health["grepapp"] = health
+        print(f"  [grepapp] hosts={health['count']} queries={health['queries']} hits={health['hits']}", flush=True)
+
+    def run_gitcode(self) -> None:
+        health = {"status": "skipped", "count": 0, "repos": 0, "reason": ""}
+        if not self.enable["gitcode"]:
+            health["reason"] = "profile"
+            self.source_health["gitcode"] = health
+            return
+        token = self._gitcode_token()
+        if not token:
+            health["reason"] = "missing_token"
+            self.source_health["gitcode"] = health
+            print("  [gitcode] skipped: missing GITCODE_TOKEN", flush=True)
+            return
+        attempted = False
+        failed = False
+        queries = self._search_terms()
+        headers = self._gitcode_headers()
+        seen: set[str] = set()
+        for query in queries:
+            attempted = True
+            url = "https://api.atomgit.com/api/v5/search/repositories?" + urllib.parse.urlencode(
+                {"q": query, "per_page": min(20, max(1, self.gitcode_repos)), "page": 1}
+            )
+            time.sleep(1.0)
+            code, _, body = http_request_retry(url, headers=headers)
+            if code != 200:
+                failed = True
+                health["reason"] = f"http_{code}"
+                print(f"  [gitcode] search failed q={query!r} http={code}", flush=True)
+                continue
+            try:
+                items = json.loads(body)
+            except json.JSONDecodeError:
+                failed = True
+                health["reason"] = "bad_json"
+                continue
+            if not isinstance(items, list):
+                continue
+            company_query = query not in self.roots
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                full_name = str(item.get("full_name") or "")
+                if not full_name or full_name in seen:
+                    continue
+                if health["repos"] >= self.gitcode_repos:
+                    break
+                seen.add(full_name)
+                health["repos"] += 1
+                web_url = str(item.get("web_url") or item.get("html_url") or "")
+                self.add_text(
+                    "gitcode",
+                    json.dumps(item, ensure_ascii=False),
+                    query=query,
+                    evidence_url=web_url,
+                    extra={"repo": full_name},
+                    require_scope_for_company=company_query,
+                )
+                readme = f"https://api.atomgit.com/api/v5/repos/{full_name}/readme"
+                time.sleep(0.4)
+                rcode, _, rbody = http_request_retry(readme, headers=headers, attempts=3)
+                if rcode != 200:
+                    continue
+                text = rbody
+                try:
+                    payload = json.loads(rbody)
+                    if isinstance(payload, dict) and payload.get("content"):
+                        raw = str(payload.get("content") or "")
+                        if str(payload.get("encoding") or "") == "base64":
+                            text = base64.b64decode(raw).decode("utf-8", errors="replace")
+                        else:
+                            text = raw
+                except json.JSONDecodeError:
+                    pass
+                self.add_text(
+                    "gitcode",
+                    text,
+                    query=query,
+                    evidence_url=web_url or readme,
+                    extra={"repo": full_name, "path": "README"},
+                    require_scope_for_company=company_query,
+                )
+        health["count"] = len(self.by_source.get("gitcode") or [])
+        if not attempted:
+            health["status"] = "skipped"
+        elif failed and health["count"] == 0:
+            health["status"] = "degraded"
+        elif failed:
+            health["status"] = "degraded"
+        else:
+            health["status"] = "ok" if health["count"] else "empty"
+        self.source_health["gitcode"] = health
+        print(f"  [gitcode] hosts={health['count']} repos={health['repos']}", flush=True)
+
+    def _showdoc_text(self, url: str) -> str:
+        parsed = urllib.parse.urlsplit(url)
+        host = (parsed.hostname or "").lower()
+        if "showdoc" not in host:
+            return ""
+        qs = urllib.parse.parse_qs(parsed.query)
+        page_id = (qs.get("page_id") or [""])[0]
+        chunks: list[str] = []
+        headers = {"Accept": "application/json", "Referer": "https://www.showdoc.com.cn/"}
+        token = (os.environ.get("SHOWDOC_TOKEN") or "").strip()
+        if token:
+            headers["Cookie"] = "cookie_token=" + token
+        if page_id:
+            api = "https://www.showdoc.com.cn/server/index.php?" + urllib.parse.urlencode(
+                {"s": "/api/page/info", "page_id": page_id}
+            )
+            if token:
+                api += "&user_token=" + urllib.parse.quote(token)
+            code, _, body = http_request(api, headers=headers)
+            if code == 200:
+                chunks.append(body)
+        path = (parsed.path or "/").strip("/")
+        item_key = path.split("/")[0] if path else ""
+        if item_key and item_key not in {"server", "home", "web"}:
+            api = "https://www.showdoc.com.cn/server/index.php?" + urllib.parse.urlencode(
+                {"s": "/api/item/info", "item_id": item_key}
+            )
+            code, _, body = http_request(api, headers=headers)
+            if code == 200:
+                chunks.append(body)
+                try:
+                    payload = json.loads(body)
+                except json.JSONDecodeError:
+                    payload = {}
+                data = payload.get("data") if isinstance(payload, dict) else {}
+                pages = []
+                if isinstance(data, dict) and isinstance(data.get("menu"), dict):
+                    pages = data["menu"].get("pages") or []
+                for page in pages[:8]:
+                    if not isinstance(page, dict):
+                        continue
+                    pid = str(page.get("page_id") or "")
+                    if not pid:
+                        continue
+                    papi = "https://www.showdoc.com.cn/server/index.php?" + urllib.parse.urlencode(
+                        {"s": "/api/page/info", "page_id": pid}
+                    )
+                    time.sleep(0.2)
+                    pcode, _, pbody = http_request(papi, headers=headers)
+                    if pcode == 200:
+                        chunks.append(pbody)
+        return "\n".join(chunks)
+
+    def _apipost_text(self, url: str) -> str:
+        parsed = urllib.parse.urlsplit(url)
+        host = (parsed.hostname or "").lower()
+        if "apipost" not in host:
+            return ""
+        issue_id = ""
+        parts = [p for p in (parsed.path or "").split("/") if p]
+        if "detail" in parts:
+            idx = parts.index("detail")
+            if idx + 1 < len(parts):
+                issue_id = parts[idx + 1]
+        qs = urllib.parse.parse_qs(parsed.query)
+        issue_id = issue_id or (qs.get("issue_id") or qs.get("url") or [""])[0]
+        if not issue_id:
+            return ""
+        api = "https://docs.apipost.net/doc/preview?" + urllib.parse.urlencode({"issue_id": issue_id})
+        code, _, body = http_request(api, headers={"Accept": "application/json"})
+        return body if code == 200 else ""
+
     def run_apifox(self) -> None:
-        health = {"status": "skipped", "count": 0, "docs": 0, "reason": ""}
+        health = {"status": "skipped", "count": 0, "docs": 0, "reason": "", "by_kind": {}}
         if not self.enable["apifox"]:
             health["reason"] = "profile"
             self.source_health["apifox"] = health
@@ -654,18 +1191,28 @@ class Collector:
             health["status"] = "empty"
             health["reason"] = "no_public_doc_seed"
             self.source_health["apifox"] = health
-            print("  [apifox] no public doc seed", flush=True)
+            print("  [docs] no public doc seed", flush=True)
             return
         failed = False
+        kinds: dict[str, int] = {}
         for doc in docs:
+            source = doc_source_of(doc)
+            kinds[source] = kinds.get(source, 0) + 1
             time.sleep(0.4)
             code, _, body = http_request(doc, headers={"Accept": "text/html, application/json"})
             health["docs"] += 1
-            if code != 200:
+            extra_text = ""
+            if source == "showdoc":
+                extra_text = self._showdoc_text(doc)
+            elif source == "apipost":
+                extra_text = self._apipost_text(doc)
+            blob = "\n".join(x for x in (body if code == 200 else "", extra_text) if x)
+            if not blob:
                 failed = True
                 continue
-            self.add_text("apifox", body, query=doc, evidence_url=doc)
-        health["count"] = len(self.by_source.get("apifox") or [])
+            self.add_text(source, blob, query=doc, evidence_url=doc)
+        health["by_kind"] = kinds
+        health["count"] = sum(len(self.by_source.get(name) or []) for name in kinds)
         if failed and health["count"] == 0:
             health["status"] = "degraded"
         elif failed:
@@ -673,7 +1220,7 @@ class Collector:
         else:
             health["status"] = "ok" if health["count"] else "empty"
         self.source_health["apifox"] = health
-        print(f"  [apifox] hosts={health['count']} docs={health['docs']}", flush=True)
+        print(f"  [docs] hosts={health['count']} docs={health['docs']} kinds={kinds}", flush=True)
 
     def write(self) -> dict[str, Any]:
         self.outdir.mkdir(parents=True, exist_ok=True)
@@ -729,12 +1276,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--postman", action="store_true")
     ap.add_argument("--swaggerhub", action="store_true")
     ap.add_argument("--apifox", action="store_true")
+    ap.add_argument("--gitlab", action="store_true")
+    ap.add_argument("--sourcegraph", action="store_true")
+    ap.add_argument("--grepapp", action="store_true")
+    ap.add_argument("--gitcode", action="store_true")
     ap.add_argument("--github-queries", type=int, default=8)
     ap.add_argument("--raw-files", type=int, default=40)
     ap.add_argument("--postman-collections", type=int, default=15)
     ap.add_argument("--gitee-pages", type=int, default=2)
     ap.add_argument("--swagger-specs", type=int, default=8)
     ap.add_argument("--apifox-docs", type=int, default=8)
+    ap.add_argument("--gitlab-projects", type=int, default=8)
+    ap.add_argument("--sourcegraph-queries", type=int, default=6)
+    ap.add_argument("--grepapp-queries", type=int, default=6)
+    ap.add_argument("--gitcode-repos", type=int, default=8)
     ap.add_argument("--run-id", default="", help="跑次 ID，结束时写入 PostgreSQL")
     return ap.parse_args(argv)
 
@@ -747,7 +1302,19 @@ def main(argv: list[str] | None = None) -> int:
     if not roots:
         print("缺少根域", file=sys.stderr)
         return 2
-    enabled = any([args.github, args.gitee, args.postman, args.swaggerhub, args.apifox])
+    enabled = any(
+        [
+            args.github,
+            args.gitee,
+            args.postman,
+            args.swaggerhub,
+            args.apifox,
+            args.gitlab,
+            args.sourcegraph,
+            args.grepapp,
+            args.gitcode,
+        ]
+    )
     collector = Collector(
         roots,
         entities,
@@ -763,10 +1330,22 @@ def main(argv: list[str] | None = None) -> int:
         gitee_pages=max(1, args.gitee_pages),
         swagger_specs=max(0, args.swagger_specs),
         apifox_docs=max(0, args.apifox_docs),
+        enable_gitlab=args.gitlab if enabled else True,
+        enable_sourcegraph=args.sourcegraph if enabled else True,
+        enable_grepapp=args.grepapp if enabled else True,
+        enable_gitcode=args.gitcode if enabled else True,
+        gitlab_projects=max(0, args.gitlab_projects),
+        sourcegraph_queries=max(1, args.sourcegraph_queries),
+        grepapp_queries=max(1, args.grepapp_queries),
+        gitcode_repos=max(0, args.gitcode_repos),
     )
     print(f"[plat] roots={len(roots)} entities={len(entities)}", flush=True)
     collector.run_github()
     collector.run_gitee()
+    collector.run_gitlab()
+    collector.run_gitcode()
+    collector.run_sourcegraph()
+    collector.run_grepapp()
     collector.run_postman()
     collector.run_swaggerhub()
     collector.run_apifox()

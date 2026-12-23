@@ -16,7 +16,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-BIN = ROOT / "bin"
+WORKSPACE = ROOT.parents[1]
+BIN = WORKSPACE / "tools" / "bin"
 OUT = ROOT / "out_verify" / "compare_opensource"
 OUT.mkdir(parents=True, exist_ok=True)
 
@@ -32,11 +33,10 @@ def which(name: str) -> Path | None:
     p = shutil.which(name)
     if p:
         return Path(p)
-    for base in (BIN, ROOT.parent / "step45_auto" / "bin"):
-        for ext in (".exe", ""):
-            cand = base / f"{name}{ext}"
-            if cand.exists():
-                return cand
+    for base in (BIN, ROOT / "bin"):
+        cand = base / name
+        if cand.exists():
+            return cand
     return None
 
 

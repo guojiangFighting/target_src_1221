@@ -2,7 +2,7 @@
 
 ## 职责
 
-编排采集阶段：**DAG + 去重合并 + 可重跑缓存 + 前端控制台**。采集逻辑留在 `collectors/`。`plat` 与步骤 3 / 3b 并行，quick 关闭，standard 开 GitHub+Gitee+Postman，deep 再开 SwaggerHub+Apifox。泄露轨只记类型和证据链接。
+编排采集阶段：**DAG + 去重合并 + 可重跑缓存 + 前端控制台**。采集逻辑留在 `collectors/`。`plat` 与步骤 3 / 3b 并行，quick 关闭，standard 开 GitHub+Gitee+GitLab+GitCode+Sourcegraph+grep.app+Postman，deep 再开 SwaggerHub，并跟进 Apifox / ApiPost / ShowDoc / Eolink 等公开文档。泄露轨只记类型和证据链接。
 
 ## 契约
 

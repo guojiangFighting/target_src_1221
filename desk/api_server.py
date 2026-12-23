@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import csv
 import json
 import os
 import queue
@@ -34,7 +35,7 @@ if str(WORKSPACE) not in sys.path:
 
 from pipeline import PROFILES, Pipeline, RunConfig  # noqa: E402
 from common.assets import normalize_host  # noqa: E402
-from common.layout import artifact, canonical_stage  # noqa: E402
+from common.layout import artifact, canonical_stage, stage_dir  # noqa: E402
 from common.bins import which_tool  # noqa: E402
 from common.http_classify import apply_quality, is_display_eligible  # noqa: E402
 from common.pathsafety import is_within, safe_run_name  # noqa: E402
@@ -66,6 +67,7 @@ from targets_store import (  # noqa: E402
     load_targets,
     mark_target_run,
     parse_target_input,
+    query_lines,
     save_schedule,
     target_key,
     update_target,
@@ -199,6 +201,7 @@ class TargetRequest(BaseModel):
     profile: str = "deep"
     start: bool = True
     force: bool = False
+    split: bool = False
 
 
 class TargetPatch(BaseModel):
@@ -579,6 +582,19 @@ def _tool_health() -> dict[str, Any]:
     }
     out = {k: bool(v) for k, v in bins.items()}
     out["shodan"] = bool((os.environ.get("SHODAN_API_KEY") or "").strip())
+    out["github"] = bool((os.environ.get("GITHUB_TOKEN") or os.environ.get("GITHUB_TOKENS") or "").strip())
+    out["gitee"] = bool((os.environ.get("GITEE_TOKEN") or "").strip())
+    out["gitlab"] = bool((os.environ.get("GITLAB_TOKEN") or "").strip())
+    out["gitcode"] = bool((os.environ.get("GITCODE_TOKEN") or os.environ.get("ATOMGIT_TOKEN") or "").strip())
+    out["fofa"] = bool((os.environ.get("FOFA_KEY") or os.environ.get("FOFA_API_KEY") or "").strip())
+    out["daydaymap"] = bool((os.environ.get("DAYDAYMAP_API_KEY") or "").strip())
+    out["hunter"] = bool((os.environ.get("HUNTER_API_KEY") or "").strip())
+    out["quake"] = bool((os.environ.get("QUAKE_TOKEN") or "").strip())
+    out["zoomeye"] = bool((os.environ.get("ZOOMEYE_API_KEY") or "").strip())
+    out["censys"] = bool(
+        (os.environ.get("CENSYS_API_ID") or os.environ.get("CENSYS_API_TOKEN") or "").strip()
+        and (os.environ.get("CENSYS_API_SECRET") or os.environ.get("CENSYS_ORGANIZATION_ID") or "").strip()
+    )
     out["jsluice"] = bool(which_tool("jsluice"))
     out["tlsx"] = bool(which_tool("tlsx"))
     return out
@@ -875,7 +891,7 @@ def _run_subject(outdir: Path, run_id: str) -> str:
     if isinstance(meta, dict):
         entities = [str(x).strip() for x in (meta.get("entities") or []) if str(x).strip()]
         if entities:
-            return entities[0]
+            return "、".join(entities)
         if str(meta.get("name") or "").strip():
             return str(meta["name"]).strip()
     for name in ("entities.txt", "roots_input.txt", "roots.txt"):
@@ -1295,7 +1311,24 @@ def _host_ports_of(outdir: Path) -> list[str]:
     return _read_lines(artifact(outdir, "6", "host_ports.txt")) or _read_lines(artifact(outdir, "45", "host_ports.txt"))
 
 
-PLAT_SOURCES = {"github", "gitee", "postman", "swaggerhub", "apifox", "plat"}
+PLAT_SOURCES = {
+    "github",
+    "gitee",
+    "gitlab",
+    "gitcode",
+    "sourcegraph",
+    "grepapp",
+    "postman",
+    "swaggerhub",
+    "apifox",
+    "apipost",
+    "showdoc",
+    "eolink",
+    "stoplight",
+    "readme",
+    "docs",
+    "plat",
+}
 
 
 def _plat_index(outdir: Path) -> tuple[dict[str, list[str]], dict[str, str]]:
@@ -1452,6 +1485,289 @@ def _asset_value_level(score: int) -> str:
     return "low"
 
 
+GENERIC_DISCOVERY = {"host_pool", "classify", "url_pool", "landing", "merge"}
+SOURCE_LABELS = {
+    "root": "备案 icpcli",
+    "icp": "备案 icpcli",
+    "subdomain": "子域名收集",
+    "crtsh": "crt.sh",
+    "hackertarget": "HackerTarget",
+    "otx": "AlienVault OTX",
+    "urljs": "历史链接与爬取",
+    "hist": "gau+cdx",
+    "crawl": "katana",
+    "js": "JS分析",
+    "jsluice": "jsluice",
+    "js_extract": "JS抽取",
+    "js_hosts": "JS隐藏域",
+    "js_api": "JS接口",
+    "plat": "协作平台",
+    "github": "GitHub",
+    "gitee": "Gitee",
+    "gitlab": "GitLab",
+    "gitcode": "GitCode",
+    "sourcegraph": "Sourcegraph",
+    "grepapp": "grep.app",
+    "postman": "Postman",
+    "swaggerhub": "SwaggerHub",
+    "apifox": "Apifox",
+    "apipost": "ApiPost",
+    "showdoc": "ShowDoc",
+    "eolink": "Eolink",
+    "stoplight": "Stoplight",
+    "readme": "ReadMe",
+    "docs": "公开文档",
+    "step45": "证书测绘",
+    "tlsx": "tlsx",
+    "uncover": "uncover",
+    "ip2host": "IP反查",
+    "host_pool": "主机池汇总",
+    "classify": "httpx探活",
+}
+HIDDEN_QUALITY_LABELS = {
+    "soft_404": "软404",
+    "placeholder": "占位页",
+    "redirect_alias": "跳转别名",
+    "protocol_error": "协议错误",
+    "waf": "拦截页",
+    "catchall": "泛响应",
+    "evidence_only": "仅证据",
+}
+
+
+def discovery_label(src: str) -> str:
+    raw = str(src or "").strip()
+    if not raw:
+        return ""
+    if raw in SOURCE_LABELS:
+        return SOURCE_LABELS[raw]
+    if raw.startswith("subfinder:"):
+        return "subfinder:" + raw.split(":", 1)[1]
+    if raw.startswith("active:"):
+        return "dnsx:" + raw.split(":", 1)[1]
+    return raw
+
+
+def _add_disc(bucket: dict[str, list[str]], key: str, src: str) -> None:
+    if not key or not src:
+        return
+    items = bucket.setdefault(key, [])
+    if src not in items:
+        items.append(src)
+
+
+def _ingest_named_items(
+    path: Path,
+    host_map: dict[str, list[str]],
+    url_map: dict[str, list[str]] | None = None,
+) -> None:
+    if not path.exists():
+        return
+    try:
+        blob = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return
+    if not isinstance(blob, dict):
+        return
+    for src, items in blob.items():
+        if not isinstance(items, list):
+            continue
+        label = str(src or "").strip()
+        if not label:
+            continue
+        for item in items:
+            text = str(item or "").strip()
+            if not text:
+                continue
+            if url_map is not None and "://" in text:
+                _add_disc(url_map, text, label)
+            host = normalize_host(text)
+            if host:
+                _add_disc(host_map, host, label)
+
+
+def file_discovery_maps(outdir: Path) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    hosts: dict[str, list[str]] = {}
+    urls: dict[str, list[str]] = {}
+    for raw in _read_lines(outdir / "roots.txt") or _read_lines(artifact(outdir, "12", "roots.txt")):
+        host = normalize_host(raw)
+        if host:
+            _add_disc(hosts, host, "root")
+    _ingest_named_items(artifact(outdir, "3", "by_source.json"), hosts, urls)
+    for raw in _read_lines(artifact(outdir, "3", "subdomains.txt")):
+        host = normalize_host(raw)
+        if host and host not in hosts:
+            _add_disc(hosts, host, "subdomain")
+    _ingest_named_items(artifact(outdir, "3b", "by_source.json"), hosts, urls)
+    for raw in _read_lines(artifact(outdir, "3b", "hosts_from_urljs.txt")):
+        host = normalize_host(raw)
+        if host:
+            _add_disc(hosts, host, "urljs")
+    for raw in _read_lines(artifact(outdir, "3b", "js_hosts.txt")):
+        host = normalize_host(raw)
+        if host:
+            _add_disc(hosts, host, "js")
+    _ingest_named_items(artifact(outdir, "plat", "by_source.json"), hosts, urls)
+    for raw in _read_lines(artifact(outdir, "plat", "hosts.txt")):
+        host = normalize_host(raw)
+        if host:
+            _add_disc(hosts, host, "plat")
+    plat_sources, _ = _plat_index(outdir)
+    for host, srcs in plat_sources.items():
+        for src in srcs:
+            _add_disc(hosts, host, src)
+    _ingest_named_items(artifact(outdir, "45", "by_source.json"), hosts, urls)
+    for raw in _read_lines(artifact(outdir, "45", "hosts.txt")):
+        host = normalize_host(raw)
+        if host:
+            _add_disc(hosts, host, "step45")
+    for raw in _read_lines(artifact(outdir, "6", "hosts_from_ip.txt")):
+        host = normalize_host(raw)
+        if host:
+            _add_disc(hosts, host, "ip2host")
+    return hosts, urls
+
+
+def merge_source_maps(*maps: dict[str, list[str]] | None) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    for mapping in maps:
+        for key, srcs in (mapping or {}).items():
+            for src in srcs:
+                _add_disc(out, str(key), str(src))
+    return out
+
+
+COARSE_SOURCE_FINER = {
+    "subdomain": lambda s: s.startswith("subfinder:") or s.startswith("active:") or s in {"crtsh", "hackertarget", "otx"},
+    "urljs": lambda s: s in {"hist", "crawl"},
+    "js": lambda s: s in {"jsluice", "js_extract", "js_hosts", "js_api"},
+    "step45": lambda s: s in {"tlsx", "crtsh", "uncover"},
+    "plat": lambda s: s
+    in {
+        "github",
+        "gitee",
+        "gitlab",
+        "gitcode",
+        "sourcegraph",
+        "grepapp",
+        "postman",
+        "swaggerhub",
+        "apifox",
+        "apipost",
+        "showdoc",
+        "eolink",
+        "stoplight",
+        "readme",
+        "docs",
+    },
+}
+
+
+def visible_sources(srcs: list[str]) -> list[str]:
+    cleaned: list[str] = []
+    for src in srcs:
+        if src and src not in GENERIC_DISCOVERY and src not in cleaned:
+            cleaned.append(src)
+    kept: list[str] = []
+    for src in cleaned:
+        finer = COARSE_SOURCE_FINER.get(src)
+        if finer and any(finer(other) for other in cleaned if other != src):
+            continue
+        kept.append(src)
+    return kept or [s for s in srcs if s]
+
+
+def source_text(srcs: list[str]) -> str:
+    labels: list[str] = []
+    for src in visible_sources(srcs):
+        lab = discovery_label(src)
+        if lab and lab not in labels:
+            labels.append(lab)
+    return " · ".join(labels)
+
+
+def icp_products(outdir: Path) -> dict[str, Any]:
+    icp_dir = stage_dir(outdir, "12")
+    apps: list[str] = []
+    miniprograms: list[str] = []
+    quickapps: list[str] = []
+    by_entity: dict[str, dict[str, list[str]]] = {}
+    entity_roots: dict[str, list[str]] = {}
+    csv_path = icp_dir / "assets.csv"
+    if csv_path.exists():
+        try:
+            with csv_path.open(encoding="utf-8-sig", newline="") as fh:
+                for row in csv.DictReader(fh):
+                    kind = str(row.get("asset_type") or "").strip()
+                    value = str(row.get("value") or "").strip()
+                    entity = str(row.get("entity") or "").strip()
+                    if not value:
+                        continue
+                    bucket = by_entity.setdefault(
+                        entity or "未归属",
+                        {"apps": [], "miniprograms": [], "quickapps": [], "roots": []},
+                    )
+                    if kind == "app":
+                        if value not in apps:
+                            apps.append(value)
+                        if value not in bucket["apps"]:
+                            bucket["apps"].append(value)
+                    elif kind == "miniprogram":
+                        if value not in miniprograms:
+                            miniprograms.append(value)
+                        if value not in bucket["miniprograms"]:
+                            bucket["miniprograms"].append(value)
+                    elif kind == "quickapp":
+                        if value not in quickapps:
+                            quickapps.append(value)
+                        if value not in bucket["quickapps"]:
+                            bucket["quickapps"].append(value)
+                    elif kind == "root_domain":
+                        if value not in bucket["roots"]:
+                            bucket["roots"].append(value)
+                        if entity:
+                            roots = entity_roots.setdefault(entity, [])
+                            if value not in roots:
+                                roots.append(value)
+        except OSError:
+            pass
+    if not apps:
+        apps = _read_lines(icp_dir / "apps.txt")
+    if not miniprograms:
+        miniprograms = _read_lines(icp_dir / "miniprograms.txt")
+    if not quickapps:
+        quickapps = _read_lines(icp_dir / "quickapps.txt")
+    return {
+        "apps": apps,
+        "miniprograms": miniprograms,
+        "quickapps": quickapps,
+        "by_entity": by_entity,
+        "entity_roots": entity_roots,
+        "source": "备案 icpcli",
+        "source_label": "备案 icpcli",
+    }
+
+
+def entity_for_host(host: str, entity_roots: dict[str, list[str]], entities: list[str]) -> str:
+    best_entity = ""
+    best_len = 0
+    needle = (host or "").lower().rstrip(".")
+    for entity, roots in (entity_roots or {}).items():
+        for root in roots:
+            item = str(root or "").lower().rstrip(".")
+            if not item:
+                continue
+            if needle == item or needle.endswith("." + item):
+                if len(item) > best_len:
+                    best_entity = entity
+                    best_len = len(item)
+    if best_entity:
+        return best_entity
+    if len(entities) == 1:
+        return entities[0]
+    return ""
+
+
 @app.get("/api/runs/{run_id}/inventory")
 def get_inventory(run_id: str) -> dict[str, Any]:
     """给人看的资产清单：计数 + 分桶表 + 主机抽样，而不是文件路径堆。"""
@@ -1514,6 +1830,12 @@ def get_inventory(run_id: str) -> dict[str, Any]:
         if not roots:
             roots = roots_input
 
+    file_host_sources, file_url_sources = file_discovery_maps(outdir)
+    host_sources = merge_source_maps(file_host_sources, (bundle or {}).get("host_sources") or {})
+    url_sources = file_url_sources
+    products = icp_products(outdir)
+    entity_roots = dict(products.get("entity_roots") or {})
+
     classify: list[dict[str, Any]] = []
     if bundle:
         classify = list(bundle.get("classify") or [])
@@ -1557,12 +1879,21 @@ def get_inventory(run_id: str) -> dict[str, Any]:
             classify_hosts.add(h)
         qs = str(row.get("quality_state") or "active")
         quality_counts[qs] = quality_counts.get(qs, 0) + 1
+        url = str(row.get("url") or "")
+        sources = list(host_sources.get(h) or [])
+        for src in url_sources.get(url) or []:
+            if src not in sources:
+                sources.append(src)
+        if not sources:
+            sources = ["classify"]
         assets.append(
             {
                 "kind": "web",
-                "source": "classify",
+                "source": visible_sources(sources)[0] if visible_sources(sources) else "classify",
+                "sources": visible_sources(sources),
+                "source_label": source_text(sources) or discovery_label("classify"),
                 "probed": True,
-                "url": row.get("url") or "",
+                "url": url,
                 "host": h or "",
                 "status": row.get("status_code"),
                 "title": row.get("title") or "",
@@ -1612,10 +1943,15 @@ def get_inventory(run_id: str) -> dict[str, Any]:
         if host in classify_hosts:
             continue
         probed = host in probed_hosts
+        sources = list(host_sources.get(host) or [])
+        if src and src not in sources:
+            sources.append(src)
         assets.append(
             {
                 "kind": "host",
-                "source": src,
+                "source": visible_sources(sources)[0] if visible_sources(sources) else src,
+                "sources": visible_sources(sources) or ([src] if src else []),
+                "source_label": source_text(sources) or discovery_label(src),
                 "probed": probed,
                 "url": "",
                 "host": host,
@@ -1635,7 +1971,11 @@ def get_inventory(run_id: str) -> dict[str, Any]:
             }
         )
 
+    entities_for_tag = [str(x).strip() for x in entities_input if str(x).strip()]
+    if not entity_roots and entities_for_tag and roots:
+        entity_roots = {entities_for_tag[0]: list(roots)} if len(entities_for_tag) == 1 else {}
     for a in assets:
+        a["entity"] = entity_for_host(str(a.get("host") or ""), entity_roots, entities_for_tag)
         a["priority"] = _is_priority_asset(a)
         reach = _asset_reach(a)
         score = _asset_value_score(a, reach, bool(a["priority"]))
@@ -1812,6 +2152,9 @@ def get_inventory(run_id: str) -> dict[str, Any]:
             "confirmed_live": step7_summary.get("live", len(live)),
             "display_eligible": sum(1 for a in assets if a.get("kind") == "web" and a.get("display_eligible")),
             "hidden_noise": sum(1 for a in assets if a.get("kind") == "web" and not a.get("display_eligible")),
+            "apps": len(products.get("apps") or []),
+            "miniprograms": len(products.get("miniprograms") or []),
+            "quickapps": len(products.get("quickapps") or []),
             "candidates": step7_summary.get("candidates"),
             "hosts_inventory": len(assets),
             "probed": sum(1 for a in assets if a.get("probed")),
@@ -1832,6 +2175,20 @@ def get_inventory(run_id: str) -> dict[str, Any]:
             "new_ports": len(new_ports),
         },
         "quality_counts": quality_counts,
+        "noise_counts": {
+            key: quality_counts.get(key, 0)
+            for key in HIDDEN_QUALITY_LABELS
+            if quality_counts.get(key, 0)
+        },
+        "noise_labels": HIDDEN_QUALITY_LABELS,
+        "icp_products": {
+            "apps": products.get("apps") or [],
+            "miniprograms": products.get("miniprograms") or [],
+            "quickapps": products.get("quickapps") or [],
+            "by_entity": products.get("by_entity") or {},
+            "source": products.get("source") or "备案 icpcli",
+            "source_label": products.get("source_label") or "备案 icpcli",
+        },
         "buckets": buckets,
         "ip_summary": ip_summary,
         "step7_status": step7_summary.get("status"),
@@ -1914,14 +2271,25 @@ def api_list_targets() -> dict[str, Any]:
 def api_add_target(body: TargetRequest) -> dict[str, Any]:
     if body.profile not in PROFILES:
         raise HTTPException(400, f"unknown profile: {body.profile}")
+    queries = query_lines(body.query) if body.split else [body.query]
+    if body.split and not queries:
+        raise HTTPException(400, "请填写公司全称或根域名")
+    items: list[dict[str, Any]] = []
+    runs: list[dict[str, Any]] = []
     try:
-        item = upsert_target(query=body.query, daily=body.daily, profile=body.profile or "deep")
+        for query in queries:
+            item = upsert_target(query=query, daily=body.daily, profile=body.profile or "deep")
+            items.append(item)
+            if body.start:
+                runs.append(_start_target_run(item, force=body.force, scheduled=False))
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    started = None
-    if body.start:
-        started = _start_target_run(item, force=body.force, scheduled=False)
-    return {"target": item, "run": started}
+    return {
+        "target": items[0] if items else None,
+        "run": runs[0] if runs else None,
+        "targets": items,
+        "runs": runs,
+    }
 
 
 @app.patch("/api/targets/{target_id}")

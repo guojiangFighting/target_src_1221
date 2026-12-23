@@ -3,7 +3,7 @@
 """
 步骤 1–2 自动化：主体名单 → 备案根域名 / APP / 小程序。
 
-默认引擎：bin/icpcli.exe；也可用 --engine ymicp（需先启动 bin/icpApi-rs.exe）。
+默认引擎：tools/bin/icpcli；也可用 --engine ymicp（需先启动本地 ymicp 服务）。
 
 工信部前有创宇盾：同出口高频会返回「当前访问已被创宇盾拦截」，
 或 token 接口直接吐 HTML，表现为「打码失败… invalid character '<'」。
@@ -120,7 +120,7 @@ class RateGate:
             return {"last_request_at": 0.0, "last_block_at": 0.0, "last_block_msg": ""}
 
     def _save(self) -> None:
-        """原子写；Windows 上多进程同时写同一 state 会 WinError 32，加重试。"""
+        """原子写；多进程同时写同一 state 时加重试。"""
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
         payload = json.dumps(self.state, ensure_ascii=False, indent=2)
         tmp = self.state_path.with_suffix(".tmp")
@@ -132,7 +132,6 @@ class RateGate:
                 return
             except OSError as exc:
                 last_err = exc
-                # WinError 32：文件被另一跑次占用
                 time.sleep(0.08 * (attempt + 1))
         try:
             self.state_path.write_text(payload, encoding="utf-8")
@@ -486,7 +485,7 @@ def parse_args() -> argparse.Namespace:
         "--engine",
         choices=("icpcli", "ymicp"),
         default="icpcli",
-        help="默认 icpcli；ymicp 需先启动 bin/icpApi-rs.exe",
+        help="默认 icpcli；ymicp 需先启动本地 HTTP 服务",
     )
     p.add_argument("--types", default="web,app,mapp", help="逗号分隔：web,app,mapp,kapp")
     p.add_argument("--size", type=int, default=26, help="每页条数，最大 26")
@@ -558,7 +557,7 @@ def main() -> int:
                 pass
         except OSError as e:
             print(
-                f"ymicp 未就绪 ({args.ymicp_base}): {e}\n请先运行 bin/icpApi-rs.exe",
+                f"ymicp 未就绪 ({args.ymicp_base}): {e}\n请先启动本地 ymicp 服务",
                 file=sys.stderr,
             )
             return 2

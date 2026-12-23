@@ -9,7 +9,8 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-BIN = ROOT / "bin"
+WORKSPACE = ROOT.parents[1]
+BIN = WORKSPACE / "tools" / "bin"
 OUT = ROOT / "out_compare_recalc"
 OUT.mkdir(exist_ok=True)
 DOMAIN = "huolala.cn"
@@ -127,7 +128,7 @@ def main() -> None:
     try:
         subprocess.run(
             [
-                str(BIN / "dnsx.exe"),
+                str(BIN / "dnsx"),
                 "-l",
                 str(infile),
                 "-silent",

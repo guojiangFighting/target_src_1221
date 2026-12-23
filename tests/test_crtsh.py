@@ -171,7 +171,7 @@ class CrtshClientTests(unittest.TestCase):
 
         out = self.cache / "sf.jsonl"
         with patch("subdomains.subprocess.run", fake_run):
-            run_subfinder(["acme.test"], Path("subfinder.exe"), out, 1, False)
+            run_subfinder(["acme.test"], Path("subfinder"), out, 1, False)
         self.assertIn("-es", captured["cmd"])
         self.assertIn("crtsh", captured["cmd"])
 

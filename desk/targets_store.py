@@ -73,6 +73,17 @@ def normalize_domain(raw: str) -> str | None:
     return None
 
 
+def query_lines(text: str) -> list[str]:
+    blob = (text or "").replace(",", "\n").replace(";", "\n")
+    out: list[str] = []
+    for raw in blob.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line in out:
+            continue
+        out.append(line)
+    return out
+
+
 def parse_target_input(text: str) -> dict[str, list[str]]:
     entities: list[str] = []
     roots: list[str] = []

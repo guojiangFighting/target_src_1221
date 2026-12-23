@@ -15,6 +15,31 @@ HOST_RE = re.compile(
 )
 ABS_URL_RE = re.compile(r"""(?i)\bhttps?://[^\s"'`<>\\]+""")
 APIFOX_RE = re.compile(r"(?i)\bhttps?://[a-z0-9.-]+\.apifox\.cn(?:/[^\s\"'`<>\\]*)?")
+DOC_URL_RE = re.compile(
+    r"(?i)\bhttps?://(?:"
+    r"[a-z0-9.-]+\.apifox\.cn|"
+    r"[a-z0-9.-]+\.apifox\.com|"
+    r"docs\.apipost\.cn|"
+    r"docs\.apipost\.net|"
+    r"console-docs\.apipost\.cn|"
+    r"doc\.apipost\.cn|"
+    r"(?:www\.)?showdoc\.com\.cn|"
+    r"(?:www\.)?showdoc\.cc|"
+    r"(?:www\.)?eolink\.com|"
+    r"apihub\.eolink\.com|"
+    r"[a-z0-9.-]+\.stoplight\.io|"
+    r"[a-z0-9.-]+\.readme\.io|"
+    r"[a-z0-9.-]+\.readme\.com"
+    r")(?:/[^\s\"'`<>\\]*)?"
+)
+DOC_SOURCE_SUFFIXES = (
+    ("apifox", ("apifox.cn", "apifox.com")),
+    ("apipost", ("apipost.cn", "apipost.net")),
+    ("showdoc", ("showdoc.com.cn", "showdoc.cc")),
+    ("eolink", ("eolink.com",)),
+    ("stoplight", ("stoplight.io",)),
+    ("readme", ("readme.io", "readme.com")),
+)
 
 NOISE_SUFFIXES = (
     "github.com",
@@ -29,6 +54,18 @@ NOISE_SUFFIXES = (
     "smartbear.com",
     "apifox.cn",
     "apifox.com",
+    "apipost.cn",
+    "apipost.net",
+    "showdoc.com.cn",
+    "showdoc.cc",
+    "eolink.com",
+    "stoplight.io",
+    "readme.io",
+    "readme.com",
+    "grep.app",
+    "sourcegraph.com",
+    "gitcode.com",
+    "atomgit.com",
     "localhost",
     "local",
     "internal",
@@ -135,15 +172,77 @@ def extract_urls(text: str) -> list[str]:
     return found
 
 
-def extract_apifox_urls(text: str) -> list[str]:
+def extract_doc_urls(text: str) -> list[str]:
     found: list[str] = []
     seen: set[str] = set()
-    for raw in APIFOX_RE.findall(text or ""):
+    for raw in DOC_URL_RE.findall(text or ""):
         url = normalize_url(raw.rstrip(").,;]}>'\" "))
         if url and url not in seen:
             seen.add(url)
             found.append(url)
     return found
+
+
+def extract_apifox_urls(text: str) -> list[str]:
+    return [url for url in extract_doc_urls(text) if doc_source_of(url) == "apifox"]
+
+
+def doc_source_of(url: str) -> str:
+    host = url_host(url) or ""
+    for source, suffixes in DOC_SOURCE_SUFFIXES:
+        for suffix in suffixes:
+            if host == suffix or host.endswith("." + suffix):
+                return source
+    return "docs"
+
+
+def swaggerhub_url_allowed(url: str) -> bool:
+    host = url_host(url) or ""
+    return host == "swaggerhub.com" or host.endswith(".swaggerhub.com")
+
+
+def strip_html(text: str) -> str:
+    blob = re.sub(r"(?is)<script[^>]*>.*?</script>", " ", text or "")
+    blob = re.sub(r"(?is)<style[^>]*>.*?</style>", " ", blob)
+    blob = re.sub(r"(?s)<[^>]+>", " ", blob)
+    return re.sub(r"\s+", " ", blob)
+
+
+def parse_sourcegraph_stream(body: str) -> list[dict[str, str]]:
+    matches: list[dict[str, str]] = []
+    event = ""
+    for raw in (body or "").splitlines():
+        line = raw.rstrip("\r")
+        if line.startswith("event:"):
+            event = line.split(":", 1)[1].strip()
+            continue
+        if not line.startswith("data:") or event != "matches":
+            continue
+        try:
+            payload = json.loads(line.split(":", 1)[1].strip())
+        except json.JSONDecodeError:
+            continue
+        rows = payload if isinstance(payload, list) else []
+        for item in rows:
+            if not isinstance(item, dict):
+                continue
+            repo = str(item.get("repository") or "")
+            path = str(item.get("path") or "")
+            chunks: list[str] = []
+            for hunk in item.get("lineMatches") or []:
+                if isinstance(hunk, dict) and hunk.get("line"):
+                    chunks.append(str(hunk["line"]))
+            for hunk in item.get("hunks") or []:
+                if isinstance(hunk, dict):
+                    chunks.append(str(hunk.get("content") or hunk.get("text") or ""))
+            matches.append(
+                {
+                    "repository": repo,
+                    "path": path,
+                    "text": "\n".join(x for x in chunks if x),
+                }
+            )
+    return matches
 
 
 def classify_finding(
@@ -249,7 +348,7 @@ def swaggerhub_spec_urls(payload: Any) -> list[str]:
                 continue
             if str(prop.get("type") or "") in {"Swagger", "X-Swagger-URL", "X-API-URL"}:
                 url = str(prop.get("url") or "").strip()
-                if url:
+                if url and swaggerhub_url_allowed(url):
                     urls.append(url)
     return list(dict.fromkeys(urls))
 
@@ -271,11 +370,19 @@ def openapi_hosts_and_urls(spec: Any) -> tuple[list[str], list[str]]:
         scheme = schemes[0] if isinstance(schemes, list) and schemes else "https"
         urls.append(f"{scheme}://{host}{base}")
     paths = spec.get("paths") or {}
+    prefixes = list(urls)
     if isinstance(paths, dict):
+        extra = 0
         for path in paths:
-            if isinstance(path, str) and path.startswith("/"):
-                for prefix in list(urls):
-                    urls.append(prefix.rstrip("/") + path)
+            if not (isinstance(path, str) and path.startswith("/")):
+                continue
+            for prefix in prefixes:
+                urls.append(prefix.rstrip("/") + path)
+                extra += 1
+                if extra >= 400:
+                    break
+            if extra >= 400:
+                break
     blob_hosts, blob_urls, _ = extract_from_json(spec)
     hosts.extend(blob_hosts)
     urls.extend(blob_urls)

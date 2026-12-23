@@ -11,14 +11,14 @@
 | `gentle` | + InternetDB 被动端口 + TLS SAN 源站校验 + IP 反查 |
 | `standard` | + 限速主动扫（仅 verified/candidate） |
 
-```powershell
-python step6_collect.py -f hosts.txt -o out
-python step6_collect.py -f hosts.txt -o out --profile gentle --roots-file roots.txt
-python step6_collect.py -f hosts.txt -o out --profile standard --top-ports 20
+```bash
+python3 collectors/landing.py -f hosts.txt -o out
+python3 collectors/landing.py -f hosts.txt -o out --profile gentle --roots-file roots.txt
+python3 collectors/landing.py -f hosts.txt -o out --profile standard --top-ports 20
 
 # 手动组合
-python step6_collect.py -f hosts.txt -o out --verify-origin --passive-ports --ip2host
-python step6_collect.py -f hosts.txt -o out --scan-ports --nmap-timing T1 --max-rate 10 --host-delay 5
+python3 collectors/landing.py -f hosts.txt -o out --verify-origin --passive-ports --ip2host
+python3 collectors/landing.py -f hosts.txt -o out --scan-ports --nmap-timing T1 --max-rate 10 --host-delay 5
 ```
 
 反查输出：`hosts_from_ip.txt`（同根域）/ `hosts_related.txt`（邻居）/ `ip2host.json`。

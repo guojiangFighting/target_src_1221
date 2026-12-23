@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#0f172a" />
   <title>Asset Desk · SRC Targets</title>
-  <link rel="stylesheet" href="/static/styles.css?v=23" />
+  <link rel="stylesheet" href="/static/styles.css?v=26" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Fira+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -56,7 +56,7 @@
       <header class="topbar">
         <div class="topbar-text">
           <h1 id="pageTitle">资产库存</h1>
-          <p id="pageDesc" class="lede">默认只看可测站点，噪声页可手动展开</p>
+          <p id="pageDesc" class="lede">右上角按主体或跑次切换；默认只看可测站点</p>
         </div>
         <div class="topbar-tools">
           <details class="auth-box" id="authBox">
@@ -80,6 +80,7 @@
         <section class="view active" id="view-assets" aria-labelledby="pageTitle">
           <p id="invStatus" class="inv-status" role="status" aria-live="polite" hidden></p>
           <p id="contextLine" class="context-line" hidden></p>
+          <div class="chips entity-chips" id="entityChips" hidden role="group" aria-label="主体筛选"></div>
           <div class="kpi-strip" id="kpiRow" role="group" aria-label="库存摘要"></div>
           <details class="kpi-more" id="kpiMore">
             <summary>采集明细</summary>
@@ -92,11 +93,38 @@
             </summary>
             <div id="incrementBody" class="increment-body"></div>
           </details>
+          <details class="panel icp-panel" id="icpPanel" open hidden>
+            <summary class="detail-head">
+              <h2>备案应用</h2>
+              <span id="icpHint" class="pill">来源：备案 icpcli</span>
+            </summary>
+            <div id="icpBody" class="icp-body"></div>
+          </details>
+          <details class="panel noise-help" id="noiseHelp">
+            <summary class="detail-head">
+              <h2>噪声页是什么</h2>
+              <span class="pill">默认隐藏</span>
+            </summary>
+            <div class="noise-help-body">
+              <p>噪声页指已经探活、但默认不值得点进去测的网页。它们仍留在库存里，点「含噪声页」即可展开。</p>
+              <ul>
+                <li><b>泛响应</b>：同一主机大量路径返回几乎相同的状态码、长度和标题，多半是默认页或统一拦截。</li>
+                <li><b>软404</b>：看起来打开了，标题或正文却是“页面不存在”。</li>
+                <li><b>占位页</b>：nginx / Apache 等默认欢迎页、测试页。</li>
+                <li><b>跳转别名</b>：只做跳转、没有独立业务内容。</li>
+                <li><b>协议错误</b>：请求方式或协议不被接受。</li>
+                <li><b>拦截页</b>：WAF 或人机验证页。</li>
+                <li><b>仅证据</b>：只有旁证、没有可打开的站点。</li>
+              </ul>
+              <p>默认可看的是：可测、需认证、前端壳、暂时失败。采集阶段丢掉的 github.com 这类第三方站点不会进入库存。</p>
+              <p id="noiseBreak" class="muted"></p>
+            </div>
+          </details>
           <div class="toolbar">
             <label class="search">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3-3"/></svg>
               <span class="sr-only">搜索资产</span>
-              <input id="q" name="q" type="search" placeholder="搜索主机、标题或技术…" autocomplete="off" />
+              <input id="q" name="q" type="search" placeholder="搜索主机、标题、来源或技术…" autocomplete="off" />
             </label>
             <div class="chips" id="bucketChips" role="group" aria-label="分桶筛选"></div>
           </div>
@@ -109,12 +137,13 @@
                       <th scope="col">资产</th>
                       <th scope="col">可达性</th>
                       <th scope="col">价值</th>
+                      <th scope="col">来源</th>
                       <th scope="col">标签</th>
                       <th scope="col">标题 / 技术</th>
                     </tr>
                   </thead>
                   <tbody id="assetRows">
-                    <tr><td colspan="5" class="empty">暂无数据。先「添加目标」做初步收集。</td></tr>
+                    <tr><td colspan="6" class="empty">暂无数据。先「添加目标」做初步收集。</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -155,12 +184,17 @@
           <div class="compose-grid">
             <form class="compose panel" id="composeForm">
               <h2>添加目标资产</h2>
-              <p class="lede">填写公司全称或根域名即可开始初步收集，默认尽量全量（deep）。</p>
+              <p class="lede">一行一个主体。多家公司请勾选「每行独立入库」，之后用右上角下拉切换主体。同一公司的全称和补根域写在同一框、不要勾选独立入库。</p>
 
               <label class="field">
                 <span>公司全称或根域</span>
-                <textarea id="query" name="query" rows="4" placeholder="深圳货拉拉科技有限公司&#10;huolala.cn" required></textarea>
+                <textarea id="query" name="query" rows="4" placeholder="深圳货拉拉科技有限公司&#10;另一家公司全称" required></textarea>
               </label>
+
+              <fieldset class="checks">
+                <legend class="sr-only">多主体方式</legend>
+                <label class="check"><input type="checkbox" id="splitTargets" name="splitTargets" /> 每行独立入库（多家公司分别建基线）</label>
+              </fieldset>
 
               <label class="field">
                 <span>档位</span>
@@ -208,6 +242,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=23"></script>
+  <script src="/static/app.js?v=26"></script>
 </body>
 </html>

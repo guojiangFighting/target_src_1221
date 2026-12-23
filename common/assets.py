@@ -63,8 +63,12 @@ def normalize_url(raw: str) -> str | None:
     while "//" in path:
         path = path.replace("//", "/")
     netloc = host
-    if p.port and not ((scheme == "http" and p.port == 80) or (scheme == "https" and p.port == 443)):
-        netloc = f"{host}:{p.port}"
+    try:
+        port = p.port
+    except ValueError:
+        port = None
+    if port and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
+        netloc = f"{host}:{port}"
     return urlunsplit((scheme, netloc, path, p.query, ""))
 
 

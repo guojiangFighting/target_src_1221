@@ -621,7 +621,7 @@ def find_prev_complete_snapshot(
         WHERE target_key = %s
           AND scope_hash = %s
           AND complete_scope = TRUE
-          AND pipeline_status = 'ok'
+          AND pipeline_status IN ('ok', 'degraded')
           AND run_id <> %s
         ORDER BY captured_at DESC NULLS LAST, run_id DESC
         LIMIT 1
@@ -751,7 +751,7 @@ def list_complete_snapshots() -> list[dict[str, Any]]:
                s.pipeline_status, s.captured_at, s.payload, r.subject, r.status, r.target_id
         FROM snapshots s
         JOIN runs r ON r.run_id = s.run_id
-        WHERE s.complete_scope = TRUE AND s.pipeline_status = 'ok'
+        WHERE s.complete_scope = TRUE AND s.pipeline_status IN ('ok', 'degraded')
         ORDER BY s.captured_at DESC NULLS LAST, s.run_id DESC
         """
     )

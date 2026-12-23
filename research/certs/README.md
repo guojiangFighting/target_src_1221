@@ -49,7 +49,7 @@ go install -v github.com/projectdiscovery/uncover/cmd/uncover@latest
 go install -v github.com/projectdiscovery/cdncheck/cmd/cdncheck@latest
 ```
 
-Windows 也可把二进制放到本目录 `bin/`。
+Linux 二进制放到仓库 `tools/bin/`。
 
 ## 输出
 

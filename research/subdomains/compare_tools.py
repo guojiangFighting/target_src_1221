@@ -28,13 +28,15 @@ from pathlib import Path
 from typing import Callable
 
 ROOT = Path(__file__).resolve().parent
-BIN = ROOT / "bin"
+WORKSPACE = ROOT.parents[1]
+BIN = WORKSPACE / "tools" / "bin"
 UA = "src-targetsGet-step3-compare/1.0"
 
-# 显式走系统代理（Windows 下仅设环境变量对 urllib 不稳定）
-_PROXY = os.environ.get("HTTPS_PROXY") or os.environ.get("HTTP_PROXY") or "http://127.0.0.1:10809"
-_OPENER = urllib.request.build_opener(
-    urllib.request.ProxyHandler({"http": _PROXY, "https": _PROXY})
+_PROXY = os.environ.get("HTTPS_PROXY") or os.environ.get("HTTP_PROXY") or os.environ.get("ALL_PROXY")
+_OPENER = (
+    urllib.request.build_opener(urllib.request.ProxyHandler({"http": _PROXY, "https": _PROXY}))
+    if _PROXY
+    else urllib.request.build_opener()
 )
 
 
@@ -99,7 +101,7 @@ def run_cmd(cmd: list[str], timeout: int, cwd: Path | None = None) -> tuple[int,
 
 
 def resolve_hosts(hosts: set[str], outdir: Path, tag: str, threads: int = 80) -> set[str]:
-    dnsx = BIN / "dnsx.exe"
+    dnsx = BIN / "dnsx"
     if not dnsx.exists() or not hosts:
         return set()
     infile = outdir / f"_resolve_{tag}_in.txt"
@@ -151,7 +153,7 @@ def resolve_hosts(hosts: set[str], outdir: Path, tag: str, threads: int = 80) ->
 
 
 def tool_subfinder(root: str, outdir: Path, timeout: int) -> set[str]:
-    exe = BIN / "subfinder.exe"
+    exe = BIN / "subfinder"
     out = outdir / "_raw_subfinder.txt"
     run_cmd(
         [
@@ -177,7 +179,7 @@ def tool_subfinder(root: str, outdir: Path, timeout: int) -> set[str]:
 
 
 def tool_findomain(root: str, outdir: Path, timeout: int) -> set[str]:
-    exe = BIN / "findomain.exe"
+    exe = BIN / "findomain"
     # Windows 下 -u 对绝对盘符路径不稳定；在 outdir 内用相对名
     out_name = "_raw_findomain.txt"
     out = outdir / out_name
@@ -199,7 +201,7 @@ def tool_findomain(root: str, outdir: Path, timeout: int) -> set[str]:
 
 
 def tool_amass_passive(root: str, outdir: Path, timeout: int) -> set[str]:
-    exe = BIN / "amass.exe"
+    exe = BIN / "amass"
     out = outdir / "_raw_amass.txt"
     if out.exists():
         out.unlink()
@@ -376,9 +378,9 @@ def main() -> int:
             print(f"[skip] {name}", flush=True)
             continue
         need = {
-            "subfinder_only": "subfinder.exe",
-            "findomain_only": "findomain.exe",
-            "amass_passive_only": "amass.exe",
+            "subfinder_only": "subfinder",
+            "findomain_only": "findomain",
+            "amass_passive_only": "amass",
         }
         if name in need and not (BIN / need[name]).exists():
             print(f"[skip] {name} (no binary)", flush=True)

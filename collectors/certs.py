@@ -161,21 +161,37 @@ def build_queries(domains: list[str], orgs: list[str]) -> dict[str, list[str]]:
     fofa: list[str] = []
     shodan: list[str] = []
     daydaymap: list[str] = []
+    hunter: list[str] = []
+    quake: list[str] = []
+    zoomeye: list[str] = []
+    censys: list[str] = []
     for d in domains:
         fofa.append(f'domain="{d}"')
         shodan.append(f"ssl:{d}")
         shodan.append(f"hostname:{d}")
         daydaymap.append(f'domain.root="{d}"')
         daydaymap.append(f'cert.subject.cn="{d}"')
+        hunter.append(f'domain.suffix="{d}"')
+        quake.append(f'domain:"{d}"')
+        zoomeye.append(f'hostname:"{d}"')
+        censys.append(f"services.tls.certificates.leaf.names: {d}")
     for o in orgs:
         fofa.append(f'cert="{o}"')
         shodan.append(f'ssl:"{o}"')
         # DayDayMap：通用 cert= 字符串，不要用 cert.subject.org（会员）
         daydaymap.append(f'cert="{o}"')
+        hunter.append(f'cert.subject="{o}"')
+        quake.append(f'cert:"{o}"')
+        zoomeye.append(f'ssl:"{o}"')
+        censys.append(f'services.tls.certificates.leaf.subject.organization: "{o}"')
     return {
         "fofa": fofa,
         "shodan": shodan,
         "daydaymap": daydaymap,
+        "hunter": hunter,
+        "quake": quake,
+        "zoomeye": zoomeye,
+        "censys": censys,
         "all_fofa_or": [" || ".join(fofa)] if fofa else [],
     }
 
@@ -187,21 +203,40 @@ def provider_config_path() -> Path | None:
     return None
 
 
+def _env_set(*names: str) -> bool:
+    return any((os.environ.get(name) or "").strip() for name in names)
+
+
 def resolve_engines(raw: str) -> list[str]:
     text = (raw or "auto").strip().lower()
     if text in {"", "auto"}:
         engines: list[str] = []
         if shodan_key():
             engines.append("shodan")
-        if (os.environ.get("DAYDAYMAP_API_KEY") or "").strip():
+        if _env_set("DAYDAYMAP_API_KEY"):
             engines.append("daydaymap")
-        if (os.environ.get("FOFA_KEY") or os.environ.get("FOFA_API_KEY") or "").strip():
+        if _env_set("FOFA_KEY", "FOFA_API_KEY"):
             engines.append("fofa")
+        if _env_set("HUNTER_API_KEY"):
+            engines.append("hunter")
+        if _env_set("QUAKE_TOKEN"):
+            engines.append("quake")
+        if _env_set("ZOOMEYE_API_KEY"):
+            engines.append("zoomeye")
+        if _env_set("CENSYS_API_ID", "CENSYS_API_TOKEN") and _env_set(
+            "CENSYS_API_SECRET", "CENSYS_ORGANIZATION_ID"
+        ):
+            engines.append("censys")
         return engines or ["daydaymap"]
     return [e.strip() for e in text.split(",") if e.strip()]
 
 
-def run_uncover(queries: list[str], engines: list[str], limit: int, out_jsonl: Path) -> list[str]:
+def run_uncover(
+    queries: list[str] | dict[str, list[str]],
+    engines: list[str],
+    limit: int,
+    out_jsonl: Path,
+) -> list[str]:
     uncover = which("uncover")
     if not uncover:
         print("  [uncover] missing binary", flush=True)
@@ -210,7 +245,8 @@ def run_uncover(queries: list[str], engines: list[str], limit: int, out_jsonl: P
     pc = provider_config_path()
     with out_jsonl.open("w", encoding="utf-8") as sink:
         for eng in engines:
-            for q in queries:
+            qlist = queries.get(eng) if isinstance(queries, dict) else queries
+            for q in qlist or []:
                 cmd = [str(uncover), "-q", q, "-e", eng, "-silent", "-j", "-l", str(limit)]
                 if pc:
                     cmd += ["-pc", str(pc)]
@@ -250,7 +286,7 @@ def main() -> int:
     ap.add_argument(
         "--engines",
         default="auto",
-        help="auto=按已配置 key 选择；也可 shodan,fofa,daydaymap",
+        help="auto=按已配置 key 选择；也可 shodan,fofa,daydaymap,hunter,quake,zoomeye,censys",
     )
     ap.add_argument("--limit", type=int, default=100)
     ap.add_argument("--shodan-max-queries", type=int, default=40)
@@ -406,15 +442,10 @@ def main() -> int:
         other_engines = [e for e in engines if e != "shodan"]
         hits: list[str] = []
         if other_engines:
-            qlist: list[str] = []
-            for eng in other_engines:
-                if eng == "daydaymap":
-                    qlist.extend(queries.get("daydaymap") or [])
-                else:
-                    qlist.extend(queries.get("fofa") or [])
-            qlist = list(dict.fromkeys(qlist))
-            print(f"[uncover] engines={other_engines} queries={len(qlist)}", flush=True)
-            hits = run_uncover(qlist, other_engines, args.limit, outdir / "uncover.jsonl")
+            qmap = {eng: list(dict.fromkeys(queries.get(eng) or queries.get("fofa") or [])) for eng in other_engines}
+            qcount = sum(len(v) for v in qmap.values())
+            print(f"[uncover] engines={other_engines} queries={qcount}", flush=True)
+            hits = run_uncover(qmap, other_engines, args.limit, outdir / "uncover.jsonl")
             for h in hits:
                 h = h.strip()
                 if not h:

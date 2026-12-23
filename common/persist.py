@@ -116,6 +116,10 @@ def persist_stage_dir(run_id: str, stage: str, stage_outdir: Path) -> None:
     if stage in {"plat", "platforms"}:
         db.upsert_hosts(run_id, _lines(stage_outdir / "hosts.txt"), source="plat", stage="plat")
         db.upsert_urls(run_id, _lines(stage_outdir / "urls.txt"), source="plat", stage="plat")
+        by_source = _json(stage_outdir / "by_source.json")
+        if isinstance(by_source, dict):
+            for src, items in by_source.items():
+                db.upsert_hosts(run_id, items or [], source=str(src), stage="plat")
         evidence = []
         ev_path = stage_outdir / "evidence.jsonl"
         if ev_path.exists():
@@ -278,6 +282,9 @@ def persist_run_dir(outdir: Path, run_id: str = "") -> str:
 
 def persist_collector_output(stage: str, outdir: Path, run_id: str = "") -> str | None:
     if not db.db_enabled():
+        return None
+    # 单测和 /tmp 验证目录不进权威库，避免污染 Desk 跑次列表。
+    if not db.tracks_outdir(outdir) and not db.tracks_outdir(Path(outdir).parent):
         return None
     db.ensure_ready()
     rid = infer_run_id(outdir, run_id)

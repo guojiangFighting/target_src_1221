@@ -143,81 +143,10 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _win_read_bytes_shared(path: Path) -> bytes:
-    """Open with FILE_SHARE_DELETE so atomic replace can proceed while readers are active."""
-    import ctypes
-    from ctypes import wintypes
-
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    generic_read = 0x80000000
-    share_all = 0x00000001 | 0x00000002 | 0x00000004
-    open_existing = 3
-    file_attr_normal = 0x00000080
-    invalid = ctypes.c_void_p(-1).value
-
-    kernel32.CreateFileW.argtypes = [
-        wintypes.LPCWSTR,
-        wintypes.DWORD,
-        wintypes.DWORD,
-        wintypes.LPVOID,
-        wintypes.DWORD,
-        wintypes.DWORD,
-        wintypes.HANDLE,
-    ]
-    kernel32.CreateFileW.restype = wintypes.HANDLE
-    handle = kernel32.CreateFileW(
-        str(path),
-        generic_read,
-        share_all,
-        None,
-        open_existing,
-        file_attr_normal,
-        None,
-    )
-    handle_value = ctypes.c_void_p(handle).value
-    if handle_value in (None, invalid) or int(handle_value) == -1:
-        err = ctypes.get_last_error()
-        if err in {2, 3}:
-            raise FileNotFoundError(err, os.strerror(err), str(path))
-        raise OSError(err, ctypes.FormatError(err), str(path))
-
-    try:
-        size = ctypes.c_longlong(0)
-        kernel32.GetFileSizeEx.argtypes = [wintypes.HANDLE, ctypes.POINTER(ctypes.c_longlong)]
-        if not kernel32.GetFileSizeEx(handle, ctypes.byref(size)):
-            err = ctypes.get_last_error()
-            raise OSError(err, ctypes.FormatError(err), str(path))
-        remaining = int(size.value)
-        chunks: list[bytes] = []
-        kernel32.ReadFile.argtypes = [
-            wintypes.HANDLE,
-            wintypes.LPVOID,
-            wintypes.DWORD,
-            ctypes.POINTER(wintypes.DWORD),
-            wintypes.LPVOID,
-        ]
-        while remaining > 0:
-            to_read = min(remaining, 1024 * 1024)
-            buf = ctypes.create_string_buffer(to_read)
-            nread = wintypes.DWORD(0)
-            if not kernel32.ReadFile(handle, buf, to_read, ctypes.byref(nread), None):
-                err = ctypes.get_last_error()
-                raise OSError(err, ctypes.FormatError(err), str(path))
-            if nread.value == 0:
-                break
-            chunks.append(buf.raw[: nread.value])
-            remaining -= nread.value
-        return b"".join(chunks)
-    finally:
-        kernel32.CloseHandle(handle)
-
-
 def read_text(path: Path, encoding: str = "utf-8", errors: str = "strict") -> str:
     path = Path(path)
     with _FS_LOCK:
-        if os.name != "nt":
-            return path.read_text(encoding=encoding, errors=errors)
-        return _win_read_bytes_shared(path).decode(encoding, errors)
+        return path.read_text(encoding=encoding, errors=errors)
 
 
 def read_json(path: Path) -> Any:
@@ -225,7 +154,7 @@ def read_json(path: Path) -> Any:
 
 
 def atomic_write_text(path: Path, text: str) -> None:
-    """Write via unique temp file so concurrent readers/writers on Windows do not collide."""
+    """Write via unique temp file so concurrent readers/writers do not collide."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     last_err: OSError | None = None

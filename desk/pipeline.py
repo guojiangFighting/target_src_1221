@@ -102,12 +102,20 @@ PROFILES: dict[str, dict[str, Any]] = {
         "plat_postman": False,
         "plat_swaggerhub": False,
         "plat_apifox": False,
+        "plat_gitlab": False,
+        "plat_sourcegraph": False,
+        "plat_grepapp": False,
+        "plat_gitcode": False,
         "plat_github_queries": 0,
         "plat_raw_files": 0,
         "plat_postman_collections": 0,
         "plat_gitee_pages": 0,
         "plat_swagger_specs": 0,
         "plat_apifox_docs": 0,
+        "plat_gitlab_projects": 0,
+        "plat_sourcegraph_queries": 0,
+        "plat_grepapp_queries": 0,
+        "plat_gitcode_repos": 0,
         "step45": False,
         "step45_js": False,
         "step45_js_max_hosts": 0,
@@ -138,12 +146,20 @@ PROFILES: dict[str, dict[str, Any]] = {
         "plat_postman": True,
         "plat_swaggerhub": False,
         "plat_apifox": False,
+        "plat_gitlab": True,
+        "plat_sourcegraph": True,
+        "plat_grepapp": True,
+        "plat_gitcode": True,
         "plat_github_queries": 8,
         "plat_raw_files": 40,
         "plat_postman_collections": 15,
         "plat_gitee_pages": 2,
         "plat_swagger_specs": 0,
         "plat_apifox_docs": 0,
+        "plat_gitlab_projects": 6,
+        "plat_sourcegraph_queries": 4,
+        "plat_grepapp_queries": 4,
+        "plat_gitcode_repos": 6,
         "step45": True,
         "step45_uncover": False,
         "step45_js": True,
@@ -175,12 +191,20 @@ PROFILES: dict[str, dict[str, Any]] = {
         "plat_postman": True,
         "plat_swaggerhub": True,
         "plat_apifox": True,
+        "plat_gitlab": True,
+        "plat_sourcegraph": True,
+        "plat_grepapp": True,
+        "plat_gitcode": True,
         "plat_github_queries": 20,
         "plat_raw_files": 120,
         "plat_postman_collections": 40,
         "plat_gitee_pages": 3,
         "plat_swagger_specs": 12,
-        "plat_apifox_docs": 8,
+        "plat_apifox_docs": 12,
+        "plat_gitlab_projects": 12,
+        "plat_sourcegraph_queries": 8,
+        "plat_grepapp_queries": 8,
+        "plat_gitcode_repos": 10,
         "step45": True,
         "step45_uncover": True,
         "step45_engines": "auto",
@@ -763,6 +787,10 @@ class Pipeline:
             "plat_postman": "--postman",
             "plat_swaggerhub": "--swaggerhub",
             "plat_apifox": "--apifox",
+            "plat_gitlab": "--gitlab",
+            "plat_sourcegraph": "--sourcegraph",
+            "plat_grepapp": "--grepapp",
+            "plat_gitcode": "--gitcode",
         }
         for key, flag in flag_map.items():
             if opts.get(key):
@@ -780,6 +808,14 @@ class Pipeline:
             str(opts.get("plat_swagger_specs", 0)),
             "--apifox-docs",
             str(opts.get("plat_apifox_docs", 0)),
+            "--gitlab-projects",
+            str(opts.get("plat_gitlab_projects", 8)),
+            "--sourcegraph-queries",
+            str(opts.get("plat_sourcegraph_queries", 6)),
+            "--grepapp-queries",
+            str(opts.get("plat_grepapp_queries", 6)),
+            "--gitcode-repos",
+            str(opts.get("plat_gitcode_repos", 8)),
         ]
         extra = " ".join(args)
         extra_fp = extra + "|" + self._fingerprint(sid)
@@ -1518,7 +1554,7 @@ class Pipeline:
                 self.state["status"] = "ok"
             self.state["finished_at"] = utc_now()
             try:
-                complete_scope = self.state["status"] == "ok" and not bool(
+                complete_scope = self.state["status"] in {"ok", "degraded"} and not bool(
                     self.cfg.only or self.cfg.skip or self.cfg.from_step or self.cfg.targets or self.cfg.dry_run
                 )
                 coverage = {
@@ -1581,7 +1617,7 @@ class Pipeline:
             "asset_diff": self.state.get("asset_diff"),
             "heuristics": [
                 "step3 ∥ step3b ∥ plat after roots",
-                "plat collects scoped hosts/URLs from GitHub, Gitee, Postman and docs",
+                "plat collects scoped hosts/URLs from code hosts, code search, API docs and Postman",
                 "step3bjs extracts JS APIs/hosts after subdomains",
                 "daxin: baseline first; later runs probe new hosts including 40x, then JS/sourcemap",
                 "45js: cert/mapping hosts missed by 3bjs get JS and sourcemap",

@@ -28,7 +28,7 @@ from common.shodan_client import (  # noqa: E402
     parse_match,
     rank_roots,
 )
-from certs import resolve_engines  # noqa: E402
+from certs import build_queries, resolve_engines  # noqa: E402
 from pipeline import PROFILES  # noqa: E402
 
 
@@ -99,6 +99,24 @@ class EngineAutoTests(unittest.TestCase):
     def test_deep_profile_uncover_auto(self) -> None:
         self.assertTrue(PROFILES["deep"].get("step45_uncover"))
         self.assertEqual(PROFILES["deep"].get("step45_engines"), "auto")
+
+    def test_auto_includes_hunter_when_key_set(self) -> None:
+        old = os.environ.get("HUNTER_API_KEY")
+        os.environ["HUNTER_API_KEY"] = "test-hunter-not-real"
+        try:
+            self.assertIn("hunter", resolve_engines("auto"))
+        finally:
+            if old is None:
+                os.environ.pop("HUNTER_API_KEY", None)
+            else:
+                os.environ["HUNTER_API_KEY"] = old
+
+    def test_mapping_queries_cover_new_engines(self) -> None:
+        q = build_queries(["huolala.cn"], ["深圳货拉拉科技有限公司"])
+        self.assertTrue(any("huolala.cn" in item for item in q["hunter"]))
+        self.assertTrue(any("huolala.cn" in item for item in q["quake"]))
+        self.assertTrue(any("huolala.cn" in item for item in q["zoomeye"]))
+        self.assertTrue(any("huolala.cn" in item for item in q["censys"]))
 
 
 class DnsAndBudgetTests(unittest.TestCase):

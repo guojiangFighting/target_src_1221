@@ -19,7 +19,7 @@ from common.progress import STAGE_LABEL, build_progress  # noqa: E402
 from common.runtime import atomic_write_json, read_text, require_safe_bind  # noqa: E402
 from common.snapshot import run_target_key, write_snapshot_and_diff  # noqa: E402
 from pipeline import PROFILES  # noqa: E402
-from targets_store import parse_target_input, target_key  # noqa: E402
+from targets_store import parse_target_input, query_lines, target_key  # noqa: E402
 
 
 class TargetParseTests(unittest.TestCase):
@@ -38,6 +38,10 @@ class TargetParseTests(unittest.TestCase):
         b = target_key(["A公司", "B公司"], ["a.com", "b.com"])
         self.assertEqual(a, b)
 
+    def test_query_lines_keeps_each_subject(self) -> None:
+        lines = query_lines("深圳货拉拉科技有限公司\n中通快递股份有限公司\n# skip\n深圳货拉拉科技有限公司")
+        self.assertEqual(lines, ["深圳货拉拉科技有限公司", "中通快递股份有限公司"])
+
 
 class DeepProfileTests(unittest.TestCase):
     def test_deep_enables_jsluice_and_ip2host(self) -> None:
@@ -50,6 +54,10 @@ class DeepProfileTests(unittest.TestCase):
         self.assertTrue(PROFILES["standard"].get("plat_github"))
         self.assertTrue(PROFILES["standard"].get("plat_gitee"))
         self.assertTrue(PROFILES["standard"].get("plat_postman"))
+        self.assertTrue(PROFILES["standard"].get("plat_gitlab"))
+        self.assertTrue(PROFILES["standard"].get("plat_sourcegraph"))
+        self.assertTrue(PROFILES["standard"].get("plat_grepapp"))
+        self.assertTrue(PROFILES["standard"].get("plat_gitcode"))
         self.assertFalse(PROFILES["standard"].get("plat_swaggerhub"))
         self.assertTrue(PROFILES["deep"].get("plat_swaggerhub"))
         self.assertTrue(PROFILES["deep"].get("plat_apifox"))
@@ -124,18 +132,18 @@ class SameTargetDiffTests(unittest.TestCase):
 
 
 class BinLookupTests(unittest.TestCase):
-    def test_both_suffixes(self) -> None:
+    def test_linux_name_only(self) -> None:
         names = candidate_names("httpx")
-        self.assertIn("httpx", names)
-        self.assertIn("httpx.exe", names)
+        self.assertEqual(names, ["httpx"])
+        self.assertEqual(candidate_names("httpx.exe"), ["httpx"])
 
-    def test_finds_exe_or_plain(self) -> None:
+    def test_finds_plain_binary(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
-            (d / "dnsx.exe").write_text("x", encoding="utf-8")
+            (d / "dnsx").write_text("x", encoding="utf-8")
             found = which_tool("dnsx", d)
             self.assertIsNotNone(found)
-            self.assertTrue(found.name.startswith("dnsx"))
+            self.assertEqual(found.name, "dnsx")
 
 
 class AtomicWriteTests(unittest.TestCase):

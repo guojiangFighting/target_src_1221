@@ -410,7 +410,7 @@ def gap_fill_unknown(
     timeout: int,
     finger_file: Path | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """仅对 unknown_tech 补指纹：优先 ehole.exe，否则内置/本地 finger.json + httpx -irr。"""
+    """仅对 unknown_tech 补指纹：优先 ehole，否则内置/本地 finger.json + httpx -irr。"""
     unknowns = [r for r in classified if r.get("bucket") == "unknown_tech"]
     meta: dict[str, Any] = {
         "enabled": True,
@@ -663,7 +663,7 @@ def main() -> int:
     ap.add_argument(
         "--ehole-gap",
         action="store_true",
-        help="仅对 unknown_tech 补指纹（ehole.exe 或内置 finger 规则）",
+        help="仅对 unknown_tech 补指纹（ehole 或内置 finger 规则）",
     )
     ap.add_argument(
         "--finger-file",

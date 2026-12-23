@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import os
 import re
 import shutil
 import socket
@@ -27,6 +28,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -550,24 +552,81 @@ def run_httpx_targets(targets: list[str], out_jsonl: Path) -> list[str]:
     return list(dict.fromkeys(urls))
 
 
+def _pdcp_key() -> str:
+    return (os.environ.get("PDCP_API_KEY") or "").strip()
+
+
+def _seed_ip(seed: str) -> str | None:
+    if is_ip(seed):
+        ip = seed
+    else:
+        ip = ""
+        if doh_resolve_hosts is not None:
+            try:
+                rows = doh_resolve_hosts([seed])
+            except Exception:  # noqa: BLE001
+                rows = []
+            for row in rows or []:
+                for cand in row.get("a") or row.get("A") or []:
+                    if cand and (is_untrusted_ip is None or not is_untrusted_ip(str(cand))):
+                        ip = str(cand)
+                        break
+                if ip:
+                    break
+        if not ip:
+            try:
+                ip = socket.gethostbyname(seed)
+            except OSError:
+                return None
+    if is_untrusted_ip is not None and is_untrusted_ip(ip):
+        return None
+    return ip
+
+
+def ripestat_prefix(seed: str) -> str | None:
+    ip = _seed_ip(seed)
+    if not ip:
+        return None
+    url = "https://stat.ripe.net/data/network-info/data.json?" + urllib.parse.urlencode({"resource": ip})
+    req = urllib.request.Request(url, headers={"User-Agent": "src-targetsGet-step6/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            payload = json.loads(resp.read().decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001
+        return None
+    prefix = str(((payload or {}).get("data") or {}).get("prefix") or "").strip()
+    return prefix or None
+
+
 def run_asnmap(seeds: list[str], out_file: Path) -> list[str]:
-    asnmap = which("asnmap")
-    if not asnmap or not seeds:
+    if not seeds:
         return []
     cidrs: list[str] = []
+    asnmap = which("asnmap")
+    use_asnmap = bool(asnmap and _pdcp_key())
+    if asnmap and not use_asnmap:
+        print("  [asnmap] 未配置 PDCP_API_KEY，改用 RIPEstat 取前缀", flush=True)
     for s in seeds[:10]:
-        cmd = [str(asnmap), "-i" if is_ip(s) else "-d", s, "-silent"]
-        code, out, err = run_cmd(cmd, timeout=120)
-        for line in out.splitlines():
-            t = line.strip()
-            if not t:
-                continue
-            if "PDCP" in t or "api key" in t.lower():
-                print(f"  [asnmap] {t[:160]}", flush=True)
-                continue
-            if "/" in t or is_ip(t):
-                cidrs.append(t)
-        time.sleep(1.0)
+        got = False
+        if use_asnmap:
+            cmd = [str(asnmap), "-i" if is_ip(s) else "-d", s, "-silent"]
+            code, out, err = run_cmd(cmd, timeout=120)
+            blob = f"{out}\n{err}"
+            if "PDCP" in blob or "api key" in blob.lower():
+                print(f"  [asnmap] {blob.strip()[:160]}", flush=True)
+                use_asnmap = False
+            else:
+                for line in out.splitlines():
+                    t = line.strip()
+                    if t and ("/" in t or is_ip(t)):
+                        cidrs.append(t)
+                        got = True
+            time.sleep(1.0)
+        if not got:
+            prefix = ripestat_prefix(s)
+            if prefix:
+                cidrs.append(prefix)
+                print(f"  [ripestat] {s} -> {prefix}", flush=True)
     cidrs = list(dict.fromkeys(cidrs))
     out_file.write_text("\n".join(cidrs) + ("\n" if cidrs else ""), encoding="utf-8")
     return cidrs

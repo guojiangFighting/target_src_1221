@@ -29,7 +29,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent
 CATALOG = ROOT / "catalog_100.json"
 OUT = ROOT / "out_verify"
-BIN = ROOT / "bin"
+WORKSPACE = ROOT.parents[1]
+BIN = WORKSPACE / "tools" / "bin"
 PROBE_DOMAIN = "huolala.cn"
 
 # 走系统代理（若有）；dns/本地二进制另议
@@ -95,10 +96,9 @@ def which(name: str) -> str | None:
     p = shutil.which(name)
     if p:
         return p
-    for ext in ("", ".exe"):
-        cand = BIN / f"{name}{ext}"
-        if cand.exists():
-            return str(cand)
+    cand = BIN / name
+    if cand.exists():
+        return str(cand)
     return None
 
 
@@ -288,14 +288,14 @@ def download_pd_release(tool: str) -> Path | None:
     """二进制已用 go install 进 bin/；此处只检查存在。"""
     BIN.mkdir(parents=True, exist_ok=True)
     aliases = {
-        "chaos-client": ["chaos-client.exe", "chaos.exe"],
-        "uncover": ["uncover.exe"],
-        "tlsx": ["tlsx.exe"],
-        "httpx": ["httpx.exe"],
-        "asnmap": ["asnmap.exe"],
-        "cdncheck": ["cdncheck.exe"],
+        "chaos-client": ["chaos-client", "chaos"],
+        "uncover": ["uncover"],
+        "tlsx": ["tlsx"],
+        "httpx": ["httpx"],
+        "asnmap": ["asnmap"],
+        "cdncheck": ["cdncheck"],
     }
-    for name in aliases.get(tool, [f"{tool}.exe"]):
+    for name in aliases.get(tool, [tool]):
         dest = BIN / name
         if dest.exists():
             return dest
@@ -492,7 +492,7 @@ def resolve_pending(item: dict[str, Any]) -> dict[str, Any]:
         path = which("chaos-client") or which("chaos")
         if not path:
             # 解压后找
-            for p in BIN.rglob("chaos*.exe"):
+            for p in BIN.rglob("chaos*"):
                 path = str(p)
                 break
         if not path:

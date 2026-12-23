@@ -1,13 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""跨平台工具查找：Windows 测试机与 Linux VPS 共用。
-
-优先当前系统原生文件名，同时兜底另一种后缀，避免仓库里只有 .exe
-或 VPS 上只有无后缀二进制时整段收集静默失败。
-"""
+"""Linux 工具查找：优先 tools/bin，再查 PATH。"""
 from __future__ import annotations
 
-import os
 import shutil
 from pathlib import Path
 
@@ -17,15 +12,7 @@ def candidate_names(name: str) -> list[str]:
     if not raw:
         return []
     stem = raw[:-4] if raw.lower().endswith(".exe") else raw
-    if os.name == "nt":
-        ordered = [stem + ".exe", stem]
-    else:
-        ordered = [stem, stem + ".exe"]
-    out: list[str] = []
-    for item in ordered:
-        if item not in out:
-            out.append(item)
-    return out
+    return [stem]
 
 
 def workspace_root() -> Path:
@@ -35,19 +22,22 @@ def workspace_root() -> Path:
 def default_bin_dirs() -> list[Path]:
     root = workspace_root()
     dirs = [root / "tools" / "bin"]
-    for legacy in (
-        "collectors",
-        "step12_auto",
-        "step3_auto",
-        "step3b_urljs_auto",
-        "step45_auto",
-        "step6_auto",
-        "step7_auto",
-    ):
-        cand = root / legacy / "bin"
-        if cand.exists():
-            dirs.append(cand)
+    extra = root / "collectors" / "bin"
+    if extra.exists():
+        dirs.append(extra)
     return dirs
+
+
+def is_python_httpx(path: Path) -> bool:
+    """排除 pip 安装的 Python httpx，避免盖住 ProjectDiscovery 二进制。"""
+    try:
+        head = Path(path).read_bytes()[:96]
+    except OSError:
+        return False
+    if head.startswith(b"#!") and b"python" in head.lower():
+        return True
+    text = str(path).lower()
+    return "site-packages" in text or "/bin/httpx" in text and "python" in text
 
 
 def which_tool(name: str, *bin_dirs: Path) -> Path | None:
@@ -57,15 +47,21 @@ def which_tool(name: str, *bin_dirs: Path) -> Path | None:
         for extra in default_bin_dirs():
             if extra not in search:
                 search.append(extra)
+    found_paths: list[Path] = []
     for base in search:
         if not base:
             continue
         for fname in names:
             cand = Path(base) / fname
             if cand.exists():
-                return cand
+                found_paths.append(cand)
     for fname in names:
         found = shutil.which(fname)
         if found:
-            return Path(found)
+            found_paths.append(Path(found))
+    want_pd_httpx = (name or "").strip().lower() in {"httpx", "httpx.exe"}
+    for cand in found_paths:
+        if want_pd_httpx and is_python_httpx(cand):
+            continue
+        return cand
     return None

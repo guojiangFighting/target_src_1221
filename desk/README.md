@@ -13,23 +13,23 @@
 测试阶段默认只监听 `127.0.0.1`。迁 VPS 时用环境变量，不要改代码里的回环默认值。
 
 ```bash
-python desk/api_server.py
+python3 desk/api_server.py
 # http://127.0.0.1:8788
 ```
 
-启动需要 PostgreSQL。库存、基线和打新对比读库；跑次日志和临时工具文件仍在 `data/runs/`。
+启动需要 PostgreSQL。库存、基线和打新对比读库；跑次日志和临时工具文件仍在 `data/runs/`。首次运行前执行 `sudo bash scripts/install_linux.sh`。
 
 VPS 预留：
 
 - 复制 `data/.env.example` 为 `data/.env`
 - `STEP8_HOST=0.0.0.0` 时必须设 `STEP8_TOKEN`
-- 把 Linux 版工具放到 `tools/bin/`（无 `.exe` 后缀）或 PATH
+- 采集工具放在 `tools/bin/` 或 PATH
 - 可用 `desk/deploy/asset-desk.service`，`Restart=always`；队列落盘，重启后续跑
 
 ## CLI
 
 ```bash
-python desk/pipeline.py --roots roots.txt -o data/runs/demo --profile deep
+python3 desk/pipeline.py --roots roots.txt -o data/runs/demo --profile deep
 ```
 
 ## 文档

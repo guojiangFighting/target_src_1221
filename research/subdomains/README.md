@@ -29,16 +29,16 @@
 
 ```text
 # 接步骤 2 的 roots.txt
-python step3_collect.py -f ..\step12_auto\out_huolala\roots.txt -o out_huolala
+python3 collectors/subdomains.py -f data/runs/demo/icp/roots.txt -o out_huolala
 
 # 只要主域（测单域）
-python step3_collect.py -d huolala.cn -o out_one
+python3 collectors/subdomains.py -d huolala.cn -o out_one
 
 # 打开小字典主动补洞 + 解析
-python step3_collect.py -f roots.txt -o out --active --resolve
+python3 collectors/subdomains.py -f roots.txt -o out --active --resolve
 
-# 指定外部二进制目录（默认 ./bin 与 PATH）
-python step3_collect.py -f roots.txt -o out --bin-dir bin
+# 指定外部二进制目录（默认 tools/bin 与 PATH）
+python3 collectors/subdomains.py -f roots.txt -o out --bin-dir tools/bin
 ```
 
 输出：
@@ -64,4 +64,4 @@ go install -v github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest
 go install -v github.com/projectdiscovery/dnsx/cmd/dnsx@latest
 ```
 
-也可从 ProjectDiscovery Release 下载 windows_amd64 包解压到 `step3_auto/bin/`。
+也可把 Linux 二进制放到 `tools/bin/`。
