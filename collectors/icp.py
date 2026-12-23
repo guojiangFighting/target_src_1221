@@ -517,6 +517,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--icpcli", type=Path, default=DEFAULT_ICPCLI)
     p.add_argument("--config", type=Path, default=DEFAULT_CFG)
     p.add_argument("--ymicp-base", default="http://127.0.0.1:16181")
+    p.add_argument("--run-id", default="", help="跑次 ID，结束时写入 PostgreSQL")
     # 兼容旧参数名：映射到 min-interval
     p.add_argument(
         "--delay",
@@ -617,6 +618,9 @@ def main() -> int:
         results.append({"entity": entity, "by_type": by_type})
 
     write_outputs(outdir, results)
+    from common.persist import finish_collector
+
+    finish_collector("12", outdir, getattr(args, "run_id", "") or "")
     return 0
 
 

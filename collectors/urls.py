@@ -736,6 +736,7 @@ def main() -> int:
     ap.add_argument("--max-html", type=int, default=60, help="最多抓取多少个 HTML 种子页")
     ap.add_argument("--js-workers", type=int, default=6)
     ap.add_argument("--no-scope-filter", action="store_true")
+    ap.add_argument("--run-id", default="", help="跑次 ID，结束时写入 PostgreSQL")
     args = ap.parse_args()
 
     domains = [x.lower().rstrip(".") for x in load_lines(args.domains_file, args.domain)]
@@ -863,6 +864,9 @@ def main() -> int:
         )
         sp.write_text(json.dumps(prev_summary, ensure_ascii=False, indent=2), encoding="utf-8")
         print(json.dumps({"urls": len(all_urls), "hosts": len(hosts), "js_api": summary["js_api_urls"]}, ensure_ascii=False))
+        from common.persist import finish_collector
+
+        finish_collector("3bjs", outdir, getattr(args, "run_id", "") or "")
         return 0 if summary["status"] != "failed" else 3
 
     hist_urls, hist_meta = collect_hist(domains, bin_dir, args.hist_limit)
@@ -1057,6 +1061,9 @@ def main() -> int:
             ensure_ascii=False,
         )
     )
+    from common.persist import finish_collector
+
+    finish_collector("3b", outdir, getattr(args, "run_id", "") or "")
     return 0
 
 

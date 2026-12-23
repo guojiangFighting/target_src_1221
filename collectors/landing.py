@@ -867,6 +867,7 @@ def main() -> int:
         type=Path,
         help="测绘得到的 host:port，挂到主机名后供探活；IP 端口只作落点观测",
     )
+    ap.add_argument("--run-id", default="", help="跑次 ID，结束时写入 PostgreSQL")
     args = ap.parse_args()
     apply_profile(args)
     if args.no_ip2host:
@@ -1380,6 +1381,9 @@ def main() -> int:
             ensure_ascii=False,
         )
     )
+    from common.persist import finish_collector
+
+    finish_collector("6", args.outdir, getattr(args, "run_id", "") or "")
     return 3 if dns_status == "failed" else 0
 
 

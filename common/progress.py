@@ -5,12 +5,13 @@ from __future__ import annotations
 
 from typing import Any
 
-STAGE_ORDER = ["12", "3", "3b", "3bjs", "45", "45js", "merge", "6", "daxin", "7"]
+STAGE_ORDER = ["12", "3", "3b", "plat", "3bjs", "45", "45js", "merge", "6", "daxin", "7"]
 
 STAGE_LABEL = {
     "12": "备案根域与应用名单",
     "3": "子域名收集",
     "3b": "历史链接与页面爬取",
+    "plat": "代码与文档平台收集",
     "3bjs": "JS 接口与隐藏域名",
     "45": "证书与测绘扩面",
     "45js": "证书新主机 JS 分析",
@@ -22,15 +23,16 @@ STAGE_LABEL = {
 
 STAGE_WEIGHT = {
     "12": 8,
-    "3": 14,
-    "3b": 14,
-    "3bjs": 8,
+    "3": 11,
+    "3b": 11,
+    "plat": 8,
+    "3bjs": 6,
     "45": 8,
-    "45js": 8,
+    "45js": 6,
     "merge": 6,
     "6": 12,
     "daxin": 10,
-    "7": 12,
+    "7": 14,
 }
 
 DONE_STATUSES = {"ok", "degraded", "failed", "skipped"}

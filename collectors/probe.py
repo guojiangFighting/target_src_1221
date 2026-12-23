@@ -672,6 +672,7 @@ def main() -> int:
         help="自定义 finger.json（EHole 格式）；默认 bin/finger.json 或 finger_builtin.json",
     )
     ap.add_argument("--no-dual-scheme", action="store_true", help="不自动扩 http+https")
+    ap.add_argument("--run-id", default="", help="跑次 ID，结束时写入 PostgreSQL")
     args = ap.parse_args()
 
     targets = load_targets(args.targets_file, args.url, args.max_targets)
@@ -825,6 +826,9 @@ def main() -> int:
             ensure_ascii=False,
         )
     )
+    from common.persist import finish_collector
+
+    finish_collector("7", outdir, getattr(args, "run_id", "") or "")
     return 0 if summary["status"] == "ok" else 4
 
 

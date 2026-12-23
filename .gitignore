@@ -9,6 +9,7 @@ venv/
 .icp_rate_state.json
 data/.icp_rate_state.json
 **/.shodan_cache/
+**/.crtsh_cache/
 *.tmp
 *.bak
 *.log
@@ -20,6 +21,12 @@ data/.icp_rate_state.json
 *.dll
 *.zip
 *.7z
+tools/pgsql/
+tools/*.zip
+tools/*.jar
+tools/_pg_extract/
+data/pgdata/
+data/pg.log
 
 # Collection outputs, live runs, screenshots
 **/out*/

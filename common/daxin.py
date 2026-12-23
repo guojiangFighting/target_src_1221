@@ -293,3 +293,8 @@ def write_daxin_outputs(outdir: Path, payload: dict[str, Any]) -> None:
         json.dumps(payload.get("maps") or [], ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
+    if "change_queue" in payload:
+        (outdir / "change_queue.json").write_text(
+            json.dumps(payload.get("change_queue") or {}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )

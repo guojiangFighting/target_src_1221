@@ -1,22 +1,47 @@
 /* Asset Desk — inventory-first ops console */
 const $ = (id) => document.getElementById(id);
+const PAGE_SIZE = 80;
+const TOKEN_KEY = "step8_token";
+
+function authToken() {
+  try {
+    return sessionStorage.getItem(TOKEN_KEY) || "";
+  } catch (_) {
+    return "";
+  }
+}
 
 const state = {
   runId: null,
   runs: [],
+  baselines: [],
   inv: null,
-  bucket: "",
+  reachFilter: "",
+  valueFilter: "",
+  priorityOnly: false,
   showNoise: false,
-  selected: -1,
+  selectedKey: "",
+  visibleLimit: PAGE_SIZE,
   logOffset: 0,
   poll: null,
   view: "assets",
   targets: [],
   schedule: null,
+  loadingInv: false,
+  searchTimer: 0,
+  invSeq: 0,
+  filterInv: null,
+  filterReach: "",
+  filterValue: "",
+  filterPriority: false,
+  filterNoise: false,
+  filterQ: "",
+  filterRows: null,
 };
 
 const TITLES = {
-  assets: ["资产库存", "默认只看可测站点，噪声页可手动展开"],
+  assets: ["打新资产", "只展示相对上次基线的变化；完整库存见基线资产"],
+  baseline: ["基线资产", "最近一次完整采集的全部资产与价值评分"],
   scans: ["扫描任务", "进度按收集阶段描述，不展示内部步骤编号"],
   new: ["添加目标", "公司全称或根域即可开始尽量全的初步收集"],
 };
@@ -31,8 +56,52 @@ const STATUS_LABEL = {
   unknown: "未知",
 };
 
+const SOURCE_LABEL = {
+  root: "根域",
+  subdomain: "子域",
+  urljs: "历史链接",
+  js: "JS 隐藏域",
+  plat: "协作平台",
+  github: "GitHub",
+  gitee: "Gitee",
+  postman: "Postman",
+  swaggerhub: "SwaggerHub",
+  apifox: "Apifox",
+  step45: "证书测绘",
+  host_pool: "主机池",
+  classify: "探活分类",
+};
+
+const BUCKET_LABEL = {
+  unprobed: "未探测",
+  no_http: "不可达",
+  unknown_tech: "技术未识别",
+  other: "其他站点",
+  api: "API 接口",
+  login: "登录入口",
+  login_candidate: "疑似登录",
+  admin_candidate: "疑似后台",
+  admin: "后台管理",
+  auth_wall: "需认证",
+  cms: "CMS 站点",
+  waf: "被拦截",
+  catchall: "泛响应页",
+};
+
 async function api(path, opts) {
-  const res = await fetch(path, opts);
+  const options = opts || {};
+  const headers = new Headers(options.headers || {});
+  const token = authToken();
+  if (token && String(path).startsWith("/api/")) headers.set("X-Step8-Token", token);
+  const res = await fetch(path, { ...options, headers });
+  if (res.status === 401) {
+    const box = $("authBox");
+    if (box) box.open = true;
+    const authMsg = $("authMsg");
+    if (authMsg) authMsg.textContent = "Token 缺失或无效";
+    const connHint = $("connHint");
+    if (connHint) connHint.textContent = "需要 API Token";
+  }
   if (!res.ok) {
     let msg = await res.text();
     try {
@@ -68,6 +137,50 @@ function statusText(st) {
   return STATUS_LABEL[st] || st || "—";
 }
 
+function bucketLabel(bucket) {
+  return BUCKET_LABEL[bucket] || bucket || "—";
+}
+
+function sourceLabel(a) {
+  const names = [];
+  const primary = a?.source;
+  if (primary) names.push(SOURCE_LABEL[primary] || primary);
+  for (const src of a?.platform_sources || []) {
+    const label = SOURCE_LABEL[src] || src;
+    if (label && !names.includes(label)) names.push(label);
+  }
+  return names.join(" / ") || "—";
+}
+
+function assetKey(a) {
+  return a?.url || a?.host || "";
+}
+
+function currentRun() {
+  return state.runs.find((r) => r.id === state.runId) || null;
+}
+
+function syncUrl() {
+  const url = new URL(location.href);
+  url.searchParams.set("view", state.view);
+  if (state.runId) url.searchParams.set("run", state.runId);
+  else url.searchParams.delete("run");
+  history.replaceState(null, "", url);
+}
+
+function setInvStatus(text, kind) {
+  const el = $("invStatus");
+  if (!text) {
+    el.hidden = true;
+    el.textContent = "";
+    el.className = "inv-status";
+    return;
+  }
+  el.hidden = false;
+  el.textContent = text;
+  el.className = "inv-status" + (kind ? " " + kind : "");
+}
+
 function setView(name) {
   state.view = name;
   document.querySelectorAll(".rail-item").forEach((b) => {
@@ -76,30 +189,69 @@ function setView(name) {
     if (on) b.setAttribute("aria-current", "page");
     else b.removeAttribute("aria-current");
   });
+  const section = name === "baseline" ? "assets" : name;
   document.querySelectorAll(".view").forEach((v) => {
-    const on = v.id === "view-" + name;
+    const on = v.id === "view-" + section;
     v.classList.toggle("active", on);
     v.hidden = !on;
   });
   const [t, d] = TITLES[name] || ["", ""];
   $("pageTitle").textContent = t;
   $("pageDesc").textContent = d;
+  syncUrl();
+  if (name === "baseline" || name === "assets") renderRunSelect();
+  if (name === "scans") startPollIfNeeded();
 }
 
 function isNoiseAsset(a) {
   return a?.kind === "web" && a?.display_eligible === false;
 }
 
-function filteredAssets() {
+function scopeAssets() {
   const assets = state.inv?.assets || [];
+  return state.view === "assets" ? assets.filter((a) => a.is_new) : assets;
+}
+
+function filteredAssets() {
   const q = ($("q").value || "").trim().toLowerCase();
-  return assets.filter((a) => {
-    if (state.bucket && (a.bucket || "unprobed") !== state.bucket) return false;
-    if (!state.bucket && !state.showNoise && isNoiseAsset(a)) return false;
+  if (
+    state.filterRows &&
+    state.filterInv === state.inv &&
+    state.filterReach === state.reachFilter &&
+    state.filterValue === state.valueFilter &&
+    state.filterPriority === state.priorityOnly &&
+    state.filterNoise === state.showNoise &&
+    state.filterQ === q
+  ) {
+    return state.filterRows;
+  }
+  const rows = scopeAssets().filter((a) => {
+    if (state.reachFilter && (a.reach || "unprobed") !== state.reachFilter) return false;
+    if (state.valueFilter && (a.value_level || "low") !== state.valueFilter) return false;
+    if (state.priorityOnly && !a.priority) return false;
+    if (!state.showNoise && isNoiseAsset(a)) return false;
     if (!q) return true;
-    const blob = [a.host, a.url, a.title, a.bucket, a.quality_label, ...(a.tech || [])].join(" ").toLowerCase();
+    const blob = [a.host, a.url, a.title, a.bucket, a.quality_label, a.reach_label, a.value_label, a.source, a.evidence_url, ...(a.tech || []), ...(a.platform_sources || [])]
+      .join(" ")
+      .toLowerCase();
     return blob.includes(q);
   });
+  state.filterInv = state.inv;
+  state.filterReach = state.reachFilter;
+  state.filterValue = state.valueFilter;
+  state.filterPriority = state.priorityOnly;
+  state.filterNoise = state.showNoise;
+  state.filterQ = q;
+  state.filterRows = rows;
+  return rows;
+}
+
+function invalidateFilter() {
+  state.filterRows = null;
+}
+
+function kpiCard(k, v) {
+  return `<div class="kpi"><span>${esc(k)}</span><b>${esc(v)}</b></div>`;
 }
 
 function renderKpis() {
@@ -107,38 +259,82 @@ function renderKpis() {
   const ip = state.inv?.ip_summary || {};
   const inc = state.inv?.increment || {};
   const inp = state.inv?.input || {};
+  const run = currentRun();
   const inputLabel = (inp.entities || []).length
-    ? `主体 ${(inp.entities || []).join("、")}`
-    : ((inp.roots_input || []).length ? `根域 ${(inp.roots_input || []).join("、")}` : "");
-  const items = [
-    ["输入", inputLabel || "—"],
-    ["根域", c.roots ?? "—"],
-    ["子域", c.subdomains ?? "—"],
-    ["主机池", c.host_pool ?? "—"],
-    ["证书主机", c.cert_hosts ?? c.hosts_45 ?? "—"],
-    ["主机端口", c.host_ports ?? "—"],
-    ["JS隐藏域", c.js_hosts ?? "—"],
-    ["JS接口", c.js_api_urls ?? "—"],
-    ["表内资产", c.hosts_inventory ?? (state.inv?.assets || []).length ?? "—"],
-    ["已探测", c.probed ?? c.classified ?? "—"],
-    ["确认存活", c.confirmed_live ?? c.live_urls ?? "—"],
-    ["可测站点", c.display_eligible ?? "—"],
-    ["隐藏噪声", c.hidden_noise ?? "—"],
-    ["打新主机", inc.daxin?.new_hosts?.length ?? (inc.prev_run ? (inc.hosts?.added_count ?? "—") : "基线")],
-    ["打新证书名", inc.prev_run ? (inc.cert_hosts?.added_count ?? "—") : "基线"],
-    ["打新可达", inc.daxin?.reachable ?? "—"],
-    ["当前落点IP", ip.ips_total ?? "—"],
-  ];
-  $("kpiRow").innerHTML = items
-    .map(([k, v]) => `<div class="kpi"><span>${esc(k)}</span><b>${esc(v)}</b></div>`)
-    .join("");
+    ? (inp.entities || []).join("、")
+    : ((inp.roots_input || []).length ? (inp.roots_input || []).join("、") : (run?.title || ""));
+  const ctx = $("contextLine");
+  if (inputLabel || state.runId) {
+    ctx.hidden = false;
+    ctx.textContent = [inputLabel, state.runId].filter(Boolean).join(" · ");
+  } else {
+    ctx.hidden = true;
+    ctx.textContent = "";
+  }
+  const incremental = state.view === "assets";
+  const scope = scopeAssets();
+  const countReach = (v) => scope.filter((a) => a.reach === v).length;
+  const countValue = (v) => scope.filter((a) => a.value_level === v).length;
+  const countPriority = () => scope.filter((a) => a.priority).length;
+  const main = incremental
+    ? [
+        ["本次新增", c.new_assets ?? scope.length],
+        ["新增可达", c.new_reachable ?? countReach("reachable")],
+        ["新增不可达", countReach("unreachable")],
+        ["新增高价值", c.new_high_value ?? countValue("high")],
+        ["新增重点", c.new_priority ?? countPriority()],
+        ["新增证书", c.new_certs ?? 0],
+      ]
+    : [
+        ["全部资产", c.hosts_inventory ?? scope.length],
+        ["重点资产", c.priority ?? countPriority()],
+        ["可达", c.reachable ?? countReach("reachable")],
+        ["不可达", c.unreachable ?? countReach("unreachable")],
+        ["高价值", c.high_value ?? countValue("high")],
+        ["中价值", c.medium_value ?? countValue("medium")],
+      ];
+  const more = incremental
+    ? [
+        ["新增主机", c.new_hosts ?? 0],
+        ["新增 URL", c.new_urls ?? 0],
+        ["新增端口", c.new_ports ?? 0],
+        ["新增证书", c.new_certs ?? 0],
+        ["主机池", c.host_pool ?? "—"],
+        ["证书主机", c.cert_hosts ?? "—"],
+        ["JS 隐藏域", c.js_hosts ?? "—"],
+        ["JS 接口", c.js_api_urls ?? "—"],
+        ["平台主机", c.hosts_plat ?? "—"],
+        ["平台 URL", c.urls_plat ?? "—"],
+        ["当前落点 IP", ip.ips_total ?? "—"],
+        ["基线对比", inc.prev_run ? "已有基线" : "首次基线"],
+      ]
+    : [
+        ["根域", c.roots ?? "—"],
+        ["子域", c.subdomains ?? "—"],
+        ["主机池", c.host_pool ?? "—"],
+        ["证书主机", c.cert_hosts ?? "—"],
+        ["主机端口", c.host_ports ?? "—"],
+        ["JS 隐藏域", c.js_hosts ?? "—"],
+        ["JS 接口", c.js_api_urls ?? "—"],
+        ["平台主机", c.hosts_plat ?? "—"],
+        ["平台 URL", c.urls_plat ?? "—"],
+        ["普通资产", c.low_value ?? "—"],
+        ["未探测", c.unprobed ?? "—"],
+        ["当前落点 IP", ip.ips_total ?? "—"],
+      ];
+  $("kpiRow").innerHTML = main.map(([k, v]) => kpiCard(k, v)).join("");
+  $("kpiMoreRow").innerHTML = more.map(([k, v]) => kpiCard(k, v)).join("");
+}
+
+function listHtml(items, emptyText) {
+  return (items || []).map((x) => `<li>${esc(x)}</li>`).join("") || `<li>${esc(emptyText)}</li>`;
 }
 
 function renderIncrement() {
   const panel = $("incrementPanel");
   const body = $("incrementBody");
   const inc = state.inv?.increment;
-  if (!inc) {
+  if (state.view === "baseline" || !inc) {
     panel.hidden = true;
     return;
   }
@@ -154,20 +350,18 @@ function renderIncrement() {
     body.innerHTML = `<p class="muted">${esc(daxin.note || "首次收集只建立基线。下次每日增量才做打新。")}</p>`;
     return;
   }
-  const addedHosts = (inc.hosts?.added || []).slice(0, 12);
   const addedCerts = (inc.cert_hosts?.added || []).slice(0, 12);
-  const addedPorts = (inc.host_ports?.added || []).slice(0, 12);
-  const hostLinesSnap = addedHosts.map((x) => `<li>${esc(x)}</li>`).join("") || "<li>无新增主机名</li>";
-  const certLines = addedCerts.map((x) => `<li>${esc(x)}</li>`).join("") || "<li>无新增证书名</li>";
-  const portLines = addedPorts.map((x) => `<li>${esc(x)}</li>`).join("") || "<li>无新增主机端口</li>";
+  const certLines = listHtml(addedCerts, "无新增证书名");
   if (!daxin.mode) {
+    const addedHosts = (inc.hosts?.added || []).slice(0, 12);
+    const addedPorts = (inc.host_ports?.added || []).slice(0, 12);
     const addedHostCount = inc.hosts?.added_count ?? addedHosts.length ?? 0;
     const addedCertCount = inc.cert_hosts?.added_count ?? addedCerts.length ?? 0;
     const addedLive = inc.display_added_count ?? inc.live_urls?.added_count ?? 0;
     body.innerHTML = `<div class="inc-grid">
-      <div class="inc-col"><h3>新增主机名 +${esc(addedHostCount)}</h3><ul>${hostLinesSnap}</ul></div>
+      <div class="inc-col"><h3>新增主机名 +${esc(addedHostCount)}</h3><ul>${listHtml(addedHosts, "无新增主机名")}</ul></div>
       <div class="inc-col"><h3>新增证书名 +${esc(addedCertCount)}</h3><ul>${certLines}</ul></div>
-      <div class="inc-col"><h3>新增主机端口</h3><ul>${portLines}</ul></div>
+      <div class="inc-col"><h3>新增主机端口</h3><ul>${listHtml(addedPorts, "无新增主机端口")}</ul></div>
     </div>
     <p class="muted">这次跑次还没有打新探测记录。可测新增 ${esc(addedLive)}。IP 只作为当前落点，不进入打新主列表。下一轮每日增量会先确认新主机状态码（含 40x），再分析 JS 与 sourcemap。</p>`;
     return;
@@ -177,127 +371,176 @@ function renderIncrement() {
     const st = p.status == null ? (p.error || "无状态码") : String(p.status);
     return `<li>${esc(p.host)} · ${esc(st)}</li>`;
   }).join("") || "<li>无新增主机</li>";
-  const apiLines = (daxin.js_api_urls || []).slice(0, 12).map((x) => `<li>${esc(x)}</li>`).join("") || "<li>无新增接口</li>";
-  const hostLines = (daxin.js_hosts || []).slice(0, 12).map((x) => `<li>${esc(x)}</li>`).join("") || "<li>无新增隐藏域</li>";
+  const apiLines = listHtml((daxin.js_api_urls || []).slice(0, 12), "无新增接口");
+  const hostLines = listHtml((daxin.js_hosts || []).slice(0, 12), "无新增隐藏域");
+  const queue = daxin.change_queue || {};
+  const truncated = (daxin.new_hosts_truncated || []).length;
+  const analyzed = (daxin.new_hosts_capped || []).length || probes.length;
+  const queueSummary = [
+    `新增 URL +${(queue.new_urls || []).length}`,
+    `新增端口 +${(queue.new_host_ports || []).length}`,
+    `新增证书 +${(queue.new_cert_hosts || []).length}`,
+  ].join(" · ");
   body.innerHTML = `<div class="inc-grid">
-    <div class="inc-col"><h3>新增主机名 +${esc(inc.hosts?.added_count ?? 0)} · 可达 ${esc(daxin.reachable ?? 0)} / ${esc((daxin.new_hosts || []).length)}</h3><ul>${probeLines}</ul></div>
+    <div class="inc-col"><h3>新增主机名 +${esc(inc.hosts?.added_count ?? 0)} · 已分析 ${esc(analyzed)} / ${esc((daxin.new_hosts || []).length)} · 可达 ${esc(daxin.reachable ?? 0)}</h3><ul>${probeLines}</ul></div>
     <div class="inc-col"><h3>新增证书名 +${esc(inc.cert_hosts?.added_count ?? 0)}</h3><ul>${certLines}</ul></div>
     <div class="inc-col"><h3>JS 接口 +${esc((daxin.js_api_urls || []).length)} · map ${esc(daxin.maps_parsed || 0)}</h3><ul>${apiLines}${hostLines}</ul></div>
-  </div>`;
+  </div>
+  <p class="muted">待验分类：${esc(queueSummary)}${truncated ? ` · 超出配额未分析主机 ${esc(truncated)}` : ""}</p>`;
 }
 
 function renderChips() {
-  const buckets = state.inv?.buckets || {};
-  const entries = Object.entries(buckets).sort((a, b) => {
-    if (a[0] === "unprobed" || a[0] === "no_http") return 1;
-    if (b[0] === "unprobed" || b[0] === "no_http") return -1;
-    return b[1] - a[1];
-  });
-  const visible = (state.inv?.assets || []).filter((a) => state.showNoise || !isNoiseAsset(a)).length;
-  const noise = state.inv?.counts?.hidden_noise || 0;
-  const chips = [["", state.showNoise ? "全部" : "可测", visible]].concat(
-    entries.map(([k, n]) => [k, k === "unprobed" ? "未探测" : k === "no_http" ? "无响应" : k, n]),
-  );
-  const noiseChip = `<button type="button" class="chip ${state.showNoise ? "on" : ""}" data-noise="1" aria-pressed="${state.showNoise}">含噪声 · ${noise}</button>`;
-  $("bucketChips").innerHTML = chips
-    .map(
-      ([k, label, n]) =>
-        `<button type="button" class="chip ${(!state.bucket && !state.showNoise && k === "") || state.bucket === k ? "on" : ""}" data-b="${esc(k)}" aria-pressed="${state.bucket === k}">${esc(label)} · ${n}</button>`,
-    )
-    .join("") + noiseChip;
-  $("bucketChips").querySelectorAll(".chip").forEach((btn) => {
-    btn.onclick = () => {
-      if (btn.dataset.noise) {
-        state.showNoise = !state.showNoise;
-      } else {
-        state.bucket = btn.dataset.b;
-      }
-      state.selected = -1;
-      renderChips();
-      renderTable();
-      renderDrawer(null);
-    };
-  });
+  const assets = state.inv?.assets || [];
+  const scopeAll = state.view === "assets" ? assets.filter((a) => a.is_new) : assets;
+  const scope = scopeAll.filter((a) => state.showNoise || !isNoiseAsset(a));
+  const count = (fn) => scope.filter(fn).length;
+  const noise = scopeAll.filter(isNoiseAsset).length;
+  const noneOn = !state.reachFilter && !state.valueFilter && !state.priorityOnly && !state.showNoise;
+  const chips = [
+    `<button type="button" class="chip ${noneOn ? "on" : ""}" data-clear="1" aria-pressed="${noneOn}">全部 · ${scope.length}</button>`,
+    `<button type="button" class="chip ${state.reachFilter === "reachable" ? "on" : ""}" data-reach="reachable" aria-pressed="${state.reachFilter === "reachable"}">可达 · ${count((a) => a.reach === "reachable")}</button>`,
+    `<button type="button" class="chip ${state.reachFilter === "unreachable" ? "on" : ""}" data-reach="unreachable" aria-pressed="${state.reachFilter === "unreachable"}">不可达 · ${count((a) => a.reach === "unreachable")}</button>`,
+    `<button type="button" class="chip ${state.reachFilter === "unprobed" ? "on" : ""}" data-reach="unprobed" aria-pressed="${state.reachFilter === "unprobed"}">未探测 · ${count((a) => a.reach === "unprobed")}</button>`,
+    `<button type="button" class="chip ${state.valueFilter === "high" ? "on" : ""}" data-value="high" aria-pressed="${state.valueFilter === "high"}">高价值 · ${count((a) => a.value_level === "high")}</button>`,
+    `<button type="button" class="chip ${state.valueFilter === "medium" ? "on" : ""}" data-value="medium" aria-pressed="${state.valueFilter === "medium"}">中价值 · ${count((a) => a.value_level === "medium")}</button>`,
+    `<button type="button" class="chip ${state.valueFilter === "low" ? "on" : ""}" data-value="low" aria-pressed="${state.valueFilter === "low"}">普通 · ${count((a) => a.value_level === "low")}</button>`,
+    `<button type="button" class="chip ${state.priorityOnly ? "on" : ""}" data-priority="1" aria-pressed="${state.priorityOnly}">只看重点 · ${count((a) => a.priority)}</button>`,
+    `<button type="button" class="chip ${state.showNoise ? "on" : ""}" data-noise="1" aria-pressed="${state.showNoise}">含噪声 · ${noise}</button>`,
+  ];
+  $("bucketChips").innerHTML = chips.join("");
+}
+
+function rowHtml(a, i) {
+  const main = a.url || a.host || "—";
+  const tech = (a.tech || []).slice(0, 3).join(", ") || "—";
+  const st = a.status ?? "—";
+  const bucket = a.bucket || "unprobed";
+  const noise = isNoiseAsset(a) ? " noise" : "";
+  const priority = a.priority ? " priority" : "";
+  const selected = assetKey(a) === state.selectedKey;
+  const reachClass = a.reach === "reachable" ? "ok" : (a.reach === "unreachable" ? "bad" : "dim");
+  const newTypes = (a.new_types || []).join("/");
+  const tags = [
+    a.is_new ? `<span class="badge new">新增${newTypes ? "·" + esc(newTypes) : ""}</span>` : "",
+    a.priority ? '<span class="badge priority">重点</span>' : "",
+    `<span class="badge ${esc(bucket)}">${esc(bucketLabel(bucket))}</span>`,
+    a.quality_label ? `<span class="badge quality">${esc(a.quality_label)}</span>` : "",
+  ].filter(Boolean).join(" ");
+  return `<tr class="${selected ? "sel" : ""}${noise}${priority}" data-i="${i}" tabindex="0" role="button" aria-selected="${selected}">
+    <td class="host" title="${esc(a.url || main)}">${esc(main)}</td>
+    <td><span class="reach ${reachClass}">${esc(a.reach_label || "未探测")}</span>${a.status != null ? ` <span class="http ${statusClass(a.status)}" title="HTTP ${esc(st)}">${esc(st)}</span>` : ""}</td>
+    <td><span class="value ${esc(a.value_level || "low")}"><b>${esc(a.value_score ?? "—")}</b> ${esc(a.value_label || "")}</span></td>
+    <td class="tags">${tags}</td>
+    <td class="cell-clip" title="${esc(a.title)}">${esc(a.title || "—")}<small class="tech">${esc(tech)}</small></td>
+  </tr>`;
 }
 
 function renderTable() {
   const rows = filteredAssets();
   const body = $("assetRows");
-  const all = (state.inv?.assets || []).length;
+  const scope = scopeAssets().filter((a) => state.showNoise || !isNoiseAsset(a));
+  const all = scope.length;
   const countEl = $("tableCount");
+  const moreBtn = $("btnMoreRows");
   if (countEl) {
+    const reachable = scope.filter((a) => a.reach === "reachable").length;
+    const highValue = scope.filter((a) => a.value_level === "high").length;
     countEl.hidden = !all;
     countEl.textContent = all
-      ? `表内 ${rows.length} / ${all} 行 · 可测 ${state.inv?.counts?.display_eligible ?? "—"} · 已探测 ${state.inv?.counts?.probed ?? "—"}`
+      ? `显示 ${rows.length} / ${all} 条 · 可达 ${reachable} · 高价值 ${highValue}`
       : "";
   }
   if (!rows.length) {
-    body.innerHTML = `<tr><td colspan="5" class="empty">无匹配资产</td></tr>`;
+    const emptyText = state.loadingInv
+      ? "正在读取库存…"
+      : (all ? "无匹配资产" : (state.view === "assets" ? "本次没有新增资产；可切换到基线资产查看完整库存" : "无匹配资产"));
+    body.innerHTML = `<tr><td colspan="5" class="empty">${emptyText}</td></tr>`;
+    moreBtn.hidden = true;
     return;
   }
-  body.innerHTML = rows
-    .map((a, i) => {
-      const main = a.url || a.host || "—";
-      const tech = (a.tech || []).slice(0, 3).join(", ") || "—";
-      const st = a.status ?? "—";
-      const bucket = a.bucket || "unprobed";
-      const bucketLabel = bucket === "unprobed" ? "未探测" : bucket === "no_http" ? "无响应" : bucket;
-      const noise = isNoiseAsset(a) ? " noise" : "";
-      return `<tr class="${i === state.selected ? "sel" : ""}${noise}" data-i="${i}" tabindex="0" role="button" aria-selected="${i === state.selected}">
-        <td class="host" title="${esc(a.url || main)}">${esc(main)}</td>
-        <td><span class="http ${statusClass(a.status)}" title="HTTP ${esc(st)}">${esc(st)}</span></td>
-        <td><span class="badge ${esc(bucket)}">${esc(bucketLabel)}</span> <span class="badge quality">${esc(a.quality_label || a.quality_state || "—")}</span></td>
-        <td class="cell-clip" title="${esc(a.title)}">${esc(a.title || "—")}</td>
-        <td class="cell-clip" title="${esc(tech)}">${esc(tech)}</td>
-      </tr>`;
-    })
-    .join("");
+  const shown = rows.slice(0, state.visibleLimit);
+  body.innerHTML = shown.map((a, i) => rowHtml(a, i)).join("");
+  moreBtn.hidden = shown.length >= rows.length;
+  moreBtn.textContent = `再显示 ${Math.min(PAGE_SIZE, rows.length - shown.length)} 行`;
+}
 
-  const pick = (i) => {
-    state.selected = i;
-    renderTable();
-    renderDrawer(rows[i]);
-  };
+function selectedAsset() {
+  if (!state.selectedKey) return null;
+  return filteredAssets().find((a) => assetKey(a) === state.selectedKey) || null;
+}
 
-  body.querySelectorAll("tr[data-i]").forEach((tr) => {
-    const i = Number(tr.dataset.i);
-    tr.onclick = () => pick(i);
-    tr.onkeydown = (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        pick(i);
-      }
-    };
-  });
+function setDrawerOpen(open) {
+  $("drawer").hidden = !open;
+  $("assetSplit").classList.toggle("has-detail", open);
 }
 
 function renderDrawer(a) {
   const box = $("drawerBody");
   if (!a) {
+    state.selectedKey = "";
+    setDrawerOpen(false);
     box.classList.add("muted");
-    box.innerHTML = `选中一行资产`;
+    box.innerHTML = "选中一行资产";
     return;
   }
+  setDrawerOpen(true);
   box.classList.remove("muted");
   box.innerHTML = `
     <div class="kv">
-      <b>Host</b><code>${esc(a.host)}</code>
-      <b>URL</b><code>${esc(a.url || "—")}</code>
-      <b>Status</b><span class="http ${statusClass(a.status)}">${esc(a.status ?? "—")}</span>
-      <b>Bucket</b><span class="badge ${esc(a.bucket)}">${esc(a.bucket || "—")}</span>
-      <b>Confidence</b><span>${esc(a.confidence || "—")}</span>
-      <b>Live</b><span>${a.live ? "confirmed" : "no"}</span>
+      <b>主机</b><code>${esc(a.host)}</code>
+      <b>地址</b><code>${esc(a.url || "—")}</code>
+      <b>状态码</b><span class="http ${statusClass(a.status)}">${esc(a.status ?? "—")}</span>
+      <b>可达性</b><span>${esc(a.reach_label || "未探测")}</span>
+      <b>价值评分</b><span>${esc(a.value_score ?? "—")} · ${esc(a.value_label || "—")}</span>
+      <b>新增类型</b><span>${a.is_new ? esc((a.new_types || []).join(" / ") || "新增") : "否"}</span>
+      <b>分桶</b><span class="badge ${esc(a.bucket)}">${esc(bucketLabel(a.bucket || "unprobed"))}</span>
+      <b>重点</b><span>${a.priority ? "是" : "否"}</span>
+      <b>置信度</b><span>${esc(a.confidence || "—")}</span>
+      <b>存活</b><span>${a.live ? "已确认" : "未确认"}</span>
       <b>质量</b><span>${esc(a.quality_label || a.quality_state || "—")}</span>
       <b>主表</b><span>${a.display_eligible === false ? "隐藏噪声" : "展示"}</span>
-      <b>Title</b><span>${esc(a.title || "—")}</span>
-      <b>Server</b><span>${esc(a.webserver || "—")}</span>
-      <b>Tech</b><span>${esc((a.tech || []).join(", ") || "—")}</span>
+      <b>标题</b><span>${esc(a.title || "—")}</span>
+      <b>服务</b><span>${esc(a.webserver || "—")}</span>
+      <b>技术</b><span>${esc((a.tech || []).join(", ") || "—")}</span>
+      <b>来源</b><span>${esc(sourceLabel(a))}</span>
+      <b>证据</b><span>${a.evidence_url ? `<a href="${esc(a.evidence_url)}" target="_blank" rel="noopener noreferrer">${esc(a.evidence_url)}</a>` : "—"}</span>
     </div>
     <pre class="raw">${esc(JSON.stringify(a, null, 2))}</pre>`;
 }
 
+function markSelectedRow() {
+  $("assetRows").querySelectorAll("tr[data-i]").forEach((tr) => {
+    const row = filteredAssets()[Number(tr.dataset.i)];
+    const on = row && assetKey(row) === state.selectedKey;
+    tr.classList.toggle("sel", !!on);
+    tr.setAttribute("aria-selected", on ? "true" : "false");
+  });
+}
+
+function pickRow(index) {
+  const row = filteredAssets()[index];
+  if (!row) return;
+  state.selectedKey = assetKey(row);
+  markSelectedRow();
+  renderDrawer(row);
+}
+
 function renderRunSelect() {
   const sel = $("runSelect");
+  if (state.view === "baseline") {
+    if (!state.baselines.length) {
+      sel.innerHTML = `<option value="">暂无基线主体</option>`;
+      return;
+    }
+    sel.innerHTML = state.baselines
+      .map((b) => {
+        const mark = b.baseline_ready === false ? " · 基线未完成" : "";
+        const disabled = b.run_id ? "" : " disabled";
+        return `<option value="${esc(b.run_id)}" ${b.run_id === state.runId ? "selected" : ""}${disabled}>${esc((b.subject || "") + mark)}</option>`;
+      })
+      .join("");
+    return;
+  }
   const runs = state.runs;
   if (!runs.length) {
     sel.innerHTML = `<option value="">无跑次</option>`;
@@ -342,15 +585,13 @@ function renderScanCards() {
       const current = prog.current || statusText(r.status);
       return `<button type="button" class="scan-card ${on}" data-id="${esc(r.id)}" aria-pressed="${r.id === state.runId}">
         <div class="id">${esc(r.title || r.id)}</div>
+        <div class="meta run-id">${esc(r.id)}</div>
         <div class="meta"><span class="pill ${esc(r.status)}">${esc(statusText(r.status))}</span>${q} · ${esc(r.profile || "")}</div>
         <div class="progress-track slim"><div class="progress-bar" style="width:${pct}%"></div></div>
         <div class="meta">${esc(current)} · ${pct}%</div>
       </button>`;
     })
     .join("");
-  grid.querySelectorAll(".scan-card").forEach((card) => {
-    card.onclick = () => selectRun(card.dataset.id);
-  });
 }
 
 function renderTargets() {
@@ -376,34 +617,40 @@ function renderTargets() {
       </div>`;
     })
     .join("");
-  box.querySelectorAll("[data-daily]").forEach((el) => {
-    el.onchange = async () => {
-      await api(`/api/targets/${el.dataset.daily}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ daily: el.checked }),
-      });
-      await loadTargets();
-    };
-  });
-  box.querySelectorAll("[data-collect]").forEach((el) => {
-    el.onclick = async () => {
-      const data = await api(`/api/targets/${el.dataset.collect}/collect`, { method: "POST" });
-      await loadRuns();
-      setView("scans");
-      await selectRun(data.id);
-    };
-  });
+}
+
+function renderInventory() {
+  renderKpis();
+  renderIncrement();
+  renderChips();
+  renderTable();
+  renderDrawer(selectedAsset());
 }
 
 async function refreshQueue() {
   try {
     const q = await api("/api/queue");
-    const running = (q.running || [])[0] || "空闲";
-    $("queueHint").textContent = `执行 ${running} · 排队 ${q.depth || 0}`;
+    const runningId = (q.running || [])[0] || "";
+    const running = state.runs.find((r) => r.id === runningId);
+    const label = running ? (running.title || running.id) : (runningId || "空闲");
+    $("queueHint").textContent = `执行 ${label} · 排队 ${q.depth || 0}`;
   } catch (_) {
     $("queueHint").textContent = "队列未知";
   }
+}
+
+async function loadBaselines() {
+  const data = await api("/api/baselines");
+  state.baselines = data.subjects || [];
+  renderRunSelect();
+}
+
+async function activateBaseline() {
+  await loadBaselines();
+  const current = state.baselines.find((b) => b.run_id === state.runId);
+  const targetRun = current?.run_id || state.baselines[0]?.run_id || "";
+  if (targetRun && targetRun !== state.runId) await selectRun(targetRun);
+  else if (targetRun) await loadInventory();
 }
 
 async function loadRuns() {
@@ -424,32 +671,66 @@ async function loadTargets() {
 }
 
 async function loadInventory() {
+  const seq = ++state.invSeq;
   if (!state.runId) {
     state.inv = null;
+    invalidateFilter();
+    setInvStatus("");
     renderKpis();
     renderIncrement();
     $("bucketChips").innerHTML = "";
     $("assetRows").innerHTML = `<tr><td colspan="5" class="empty">选择跑次或添加目标</td></tr>`;
+    $("btnMoreRows").hidden = true;
+    renderDrawer(null);
     return;
   }
-  state.inv = await api(`/api/runs/${state.runId}/inventory`);
-  state.selected = -1;
-  renderKpis();
-  renderIncrement();
-  renderChips();
-  renderTable();
-  renderDrawer(null);
+  state.loadingInv = true;
+  setInvStatus("正在读取库存…");
+  try {
+    const inv = await api(`/api/runs/${state.runId}/inventory`);
+    if (seq !== state.invSeq) return;
+    state.inv = inv;
+    invalidateFilter();
+    state.selectedKey = "";
+    state.visibleLimit = PAGE_SIZE;
+    const baseline = state.view === "baseline" ? state.baselines.find((b) => b.run_id === state.runId) : null;
+    if (baseline && baseline.baseline_ready === false) {
+      setInvStatus("该主体已入库，最近一次收集尚未写成完整基线，当前展示这次跑次的库存。");
+    } else {
+      setInvStatus("");
+    }
+    renderInventory();
+  } catch (err) {
+    if (seq !== state.invSeq) return;
+    state.inv = null;
+    invalidateFilter();
+    setInvStatus("库存读取失败：" + err.message + "。可点刷新重试。", "bad");
+    $("assetRows").innerHTML = `<tr><td colspan="5" class="empty">库存读取失败</td></tr>`;
+  } finally {
+    if (seq === state.invSeq) state.loadingInv = false;
+  }
+}
+
+function runIsActive(run) {
+  return run && (run.status === "running" || run.status === "queued");
 }
 
 async function selectRun(id) {
   state.runId = id;
   state.logOffset = 0;
+  state.reachFilter = "";
+  state.valueFilter = "";
+  state.priorityOnly = false;
+  state.showNoise = false;
+  state.visibleLimit = PAGE_SIZE;
+  $("q").value = "";
   $("logBox").textContent = "";
   renderRunSelect();
   renderScanCards();
-  startPoll();
+  syncUrl();
   await loadInventory();
   await refreshLogs();
+  startPollIfNeeded();
 }
 
 async function refreshLogs() {
@@ -466,24 +747,36 @@ async function refreshLogs() {
       $("logBox").scrollTop = $("logBox").scrollHeight;
     }
     if (["ok", "degraded", "failed", "cancelled"].includes(run.status)) {
+      const wasPolling = !!state.poll;
       stopPoll();
-      await loadRuns();
-      await loadInventory();
-      await loadTargets();
+      if (wasPolling) {
+        await loadRuns();
+        await loadInventory();
+        await loadTargets();
+      }
     }
   } catch (e) {
     console.warn(e);
   }
 }
 
+function startPollIfNeeded() {
+  if (!runIsActive(currentRun())) {
+    stopPoll();
+    return;
+  }
+  startPoll();
+}
+
 function startPoll() {
   stopPoll();
-  refreshLogs();
   state.poll = setInterval(async () => {
+    if (document.hidden) return;
     await refreshLogs();
     await loadRuns();
-  }, 1600);
+  }, 2000);
 }
+
 function stopPoll() {
   if (state.poll) clearInterval(state.poll);
   state.poll = null;
@@ -542,7 +835,7 @@ async function runScheduleNow() {
   $("schedMsg").textContent = "正在加入增量任务…";
   try {
     const data = await api("/api/schedule/run", { method: "POST" });
-    $("schedMsg").textContent = `已入队 ${ (data.queued || []).length } 条增量任务`;
+    $("schedMsg").textContent = `已入队 ${(data.queued || []).length} 条增量任务`;
     await loadRuns();
     setView("scans");
     if (data.queued?.[0]) await selectRun(data.queued[0]);
@@ -551,7 +844,151 @@ async function runScheduleNow() {
   }
 }
 
+function resetTableWindow() {
+  state.visibleLimit = PAGE_SIZE;
+  state.selectedKey = "";
+  renderTable();
+  renderDrawer(null);
+}
+
+function bindEvents() {
+  const tokenInput = $("apiToken");
+  if (tokenInput) tokenInput.value = authToken();
+  const authForm = $("authForm");
+  if (authForm) {
+    authForm.onsubmit = (ev) => {
+      ev.preventDefault();
+      const token = ($("apiToken")?.value || "").trim();
+      try {
+        if (token) sessionStorage.setItem(TOKEN_KEY, token);
+        else sessionStorage.removeItem(TOKEN_KEY);
+      } catch (_) {}
+      const msg = $("authMsg");
+      if (msg) msg.textContent = "已保存，正在刷新…";
+      location.reload();
+    };
+  }
+  document.querySelectorAll(".rail-item").forEach((b) => {
+    b.onclick = () => {
+      const name = b.dataset.view;
+      setView(name);
+      if (name === "baseline") {
+        activateBaseline();
+        return;
+      }
+      if (name === "assets" && state.inv) {
+        invalidateFilter();
+        renderInventory();
+      }
+    };
+  });
+  $("runSelect").onchange = () => {
+    if ($("runSelect").value) selectRun($("runSelect").value);
+  };
+  $("btnRefresh").onclick = async () => {
+    await loadRuns();
+    if (state.view === "baseline") await loadBaselines();
+    await loadInventory();
+    await loadTargets();
+    await refreshLogs();
+    startPollIfNeeded();
+  };
+  $("q").oninput = () => {
+    clearTimeout(state.searchTimer);
+    state.searchTimer = setTimeout(() => {
+      invalidateFilter();
+      resetTableWindow();
+    }, 120);
+  };
+  $("btnMoreRows").onclick = () => {
+    state.visibleLimit += PAGE_SIZE;
+    renderTable();
+    markSelectedRow();
+  };
+  $("btnCloseDrawer").onclick = () => {
+    state.selectedKey = "";
+    markSelectedRow();
+    renderDrawer(null);
+  };
+  $("bucketChips").onclick = (ev) => {
+    const btn = ev.target.closest(".chip");
+    if (!btn) return;
+    if (btn.dataset.clear) {
+      state.reachFilter = "";
+      state.valueFilter = "";
+      state.priorityOnly = false;
+      state.showNoise = false;
+    } else if (btn.dataset.noise) state.showNoise = !state.showNoise;
+    else if (btn.dataset.priority) state.priorityOnly = !state.priorityOnly;
+    else if (btn.dataset.reach) state.reachFilter = state.reachFilter === btn.dataset.reach ? "" : btn.dataset.reach;
+    else if (btn.dataset.value) state.valueFilter = state.valueFilter === btn.dataset.value ? "" : btn.dataset.value;
+    invalidateFilter();
+    renderChips();
+    resetTableWindow();
+  };
+  $("assetRows").onclick = (ev) => {
+    const tr = ev.target.closest("tr[data-i]");
+    if (tr) pickRow(Number(tr.dataset.i));
+  };
+  $("assetRows").onkeydown = (ev) => {
+    if (ev.key !== "Enter" && ev.key !== " ") return;
+    const tr = ev.target.closest("tr[data-i]");
+    if (!tr) return;
+    ev.preventDefault();
+    pickRow(Number(tr.dataset.i));
+  };
+  $("scanGrid").onclick = (ev) => {
+    const card = ev.target.closest(".scan-card");
+    if (card?.dataset.id) selectRun(card.dataset.id);
+  };
+  $("targetList").onchange = async (ev) => {
+    const el = ev.target.closest("[data-daily]");
+    if (!el) return;
+    await api(`/api/targets/${el.dataset.daily}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ daily: el.checked }),
+    });
+    await loadTargets();
+  };
+  $("targetList").onclick = async (ev) => {
+    const el = ev.target.closest("[data-collect]");
+    if (!el) return;
+    const data = await api(`/api/targets/${el.dataset.collect}/collect`, { method: "POST" });
+    await loadRuns();
+    setView("scans");
+    await selectRun(data.id);
+  };
+  $("composeForm").onsubmit = createScan;
+  $("scheduleForm").onsubmit = saveSchedule;
+  $("btnRunSched").onclick = runScheduleNow;
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && state.selectedKey) {
+      state.selectedKey = "";
+      markSelectedRow();
+      renderDrawer(null);
+    }
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) startPollIfNeeded();
+  });
+}
+
+function preferredRun() {
+  const params = new URLSearchParams(location.search);
+  const wanted = params.get("run");
+  if (wanted && state.runs.some((r) => r.id === wanted)) return state.runs.find((r) => r.id === wanted);
+  return (
+    state.runs.find((r) => r.status === "running" || r.status === "queued") ||
+    state.runs.find((r) => r.title && r.status !== "cancelled") ||
+    state.runs.find((r) => (r.classified || 0) > 0 && r.profile !== "imported") ||
+    state.runs.find((r) => r.status === "ok" || r.status === "degraded") ||
+    state.runs[0]
+  );
+}
+
 async function boot() {
+  bindEvents();
   try {
     const health = await api("/api/health");
     const missing = Object.entries(health.tools || {})
@@ -559,52 +996,25 @@ async function boot() {
       .map(([k]) => k);
     $("connHint").textContent = missing.length ? `API 已连接 · 缺工具 ${missing.join(",")}` : "API 已连接";
   } catch {
-    $("connHint").textContent = "API 未连接";
+    $("connHint").textContent = authToken() ? "API 认证失败或未连接" : "API 未连接";
   }
-
-  document.querySelectorAll(".rail-item").forEach((b) => {
-    b.onclick = () => setView(b.dataset.view);
-  });
-  $("runSelect").onchange = () => {
-    if ($("runSelect").value) selectRun($("runSelect").value);
-  };
-  $("btnRefresh").onclick = async () => {
-    await loadRuns();
-    await loadInventory();
-    await loadTargets();
-    await refreshLogs();
-  };
-  $("q").oninput = () => {
-    state.selected = -1;
-    renderTable();
-  };
-  $("btnCloseDrawer").onclick = () => {
-    state.selected = -1;
-    renderTable();
-    renderDrawer(null);
-  };
-  $("composeForm").onsubmit = createScan;
-  $("scheduleForm").onsubmit = saveSchedule;
-  $("btnRunSched").onclick = runScheduleNow;
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && state.selected >= 0) {
-      state.selected = -1;
-      renderTable();
-      renderDrawer(null);
-    }
-  });
 
   await loadRuns();
   await loadTargets();
-  const preferred =
-    state.runs.find((r) => r.status === "running" || r.status === "queued") ||
-    state.runs.find((r) => r.title && r.status !== "cancelled") ||
-    state.runs.find((r) => (r.classified || 0) > 0 && r.profile !== "imported") ||
-    state.runs.find((r) => r.status === "ok" || r.status === "degraded") ||
-    state.runs[0];
+  const params = new URLSearchParams(location.search);
+  const view = params.get("view");
+  const preferred = preferredRun();
   if (preferred) {
-    setView("assets");
-    await selectRun(preferred.id);
+    setView(["scans", "new", "baseline"].includes(view) ? view : "assets");
+    if (view === "baseline") {
+      await loadBaselines();
+      const targetRun = state.baselines.find((b) => b.run_id === preferred.id)?.run_id
+        || state.baselines[0]?.run_id
+        || preferred.id;
+      await selectRun(targetRun);
+    } else {
+      await selectRun(preferred.id);
+    }
   } else {
     setView("new");
   }

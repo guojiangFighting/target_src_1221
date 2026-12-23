@@ -37,6 +37,7 @@ if str(WORKSPACE) not in sys.path:
     sys.path.insert(0, str(WORKSPACE))
 
 from common.bins import which_tool  # noqa: E402
+from common.crtsh import fetch_rows, names_from_rows  # noqa: E402
 from common.netguard import (  # noqa: E402
     detect_wildcard_ips,
     doh_resolve_hosts,
@@ -176,22 +177,19 @@ def _retry(fn, attempts: int = 3, base: float = 1.2):
 
 
 def source_crtsh(root: str) -> tuple[set[str], str]:
-    """证书透明度兜底（A 类单源）。"""
-    q = urllib.parse.quote(f"%.{root}")
-    url = f"https://crt.sh/?q={q}&output=json"
-    data, err = _retry(lambda: http_get_json(url, timeout=40))
-    if err:
-        print(f"  [crtsh] skip {root}: {err}", flush=True)
-        return set(), str(err)
+    """证书透明度兜底（A 类单源）。走串行长超时客户端。"""
+    try:
+        data, meta = fetch_rows(root)
+    except Exception as exc:  # noqa: BLE001
+        print(f"  [crtsh] skip {root}: {exc}", flush=True)
+        return set(), str(exc)
     found: set[str] = set()
-    if not isinstance(data, list):
-        return found, "non-list"
-    for row in data:
-        name = str(row.get("name_value") or "")
-        for part in re.split(r"[\n\s,]+", name):
-            h = normalize_host(part, root)
-            if h:
-                found.add(h)
+    for part in names_from_rows(data):
+        h = normalize_host(part, root)
+        if h:
+            found.add(h)
+    tag = "cache" if meta.get("cached") else str(meta.get("query") or "full")
+    print(f"  [crtsh] {root}: {len(found)} via {tag}", flush=True)
     return found, ""
 
 
@@ -258,6 +256,8 @@ def run_subfinder(
         "-max-time",
         str(timeout_min),
         "-duc",
+        "-es",
+        "crtsh",
     ]
     if all_sources:
         cmd.append("-all")
@@ -298,7 +298,6 @@ def run_builtin_passive(
 ) -> tuple[dict[str, set[str]], dict[str, Any]]:
     enabled_set = set(enabled)
     mapping = {
-        "crtsh": source_crtsh,
         "hackertarget": source_hackertarget,
         "otx": source_otx,
     }
@@ -579,6 +578,7 @@ def parse_args() -> argparse.Namespace:
         default=3,
         help="内置被动源按根域并行度",
     )
+    p.add_argument("--run-id", default="", help="跑次 ID，结束时写入 PostgreSQL")
     return p.parse_args()
 
 
@@ -629,24 +629,34 @@ def main() -> int:
             n: {"ok": 0, "fail": 0, "count": 0, "errors": []} for n in builtin
         }
 
-        def one(root: str) -> tuple[dict[str, set[str]], dict[str, Any]]:
-            return run_builtin_passive(root, builtin)
+        def absorb(src: str, hosts: set[str], health: dict[str, Any]) -> None:
+            builtin_maps[src].update(hosts)
+            rec = builtin_health.setdefault(src, {"ok": 0, "fail": 0, "count": 0, "errors": []})
+            if health.get("ok"):
+                rec["ok"] = int(rec.get("ok") or 0) + 1
+            else:
+                rec["fail"] = int(rec.get("fail") or 0) + 1
+                if health.get("error"):
+                    rec["errors"].append(str(health.get("error"))[:180])
 
-        with ThreadPoolExecutor(max_workers=max(1, args.parallel_roots)) as ex:
-            futs = {ex.submit(one, r): r for r in roots}
-            for fut in as_completed(futs):
-                got, health = fut.result()
-                for src, hosts in got.items():
-                    builtin_maps[src].update(hosts)
-                    rec = builtin_health.setdefault(src, {"ok": 0, "fail": 0, "count": 0, "errors": []})
-                    rec["count"] = rec.get("count", 0)  # filled later
-                    h = health.get(src) or {}
-                    if h.get("ok"):
-                        rec["ok"] = int(rec.get("ok") or 0) + 1
-                    else:
-                        rec["fail"] = int(rec.get("fail") or 0) + 1
-                        if h.get("error"):
-                            rec["errors"].append(str(h.get("error"))[:180])
+        # crt.sh 必须串行：并行根域会把源站 502/限流放大。
+        if "crtsh" in builtin:
+            print(f"[crtsh] serial roots={len(roots)}", flush=True)
+            for root in roots:
+                got, err = source_crtsh(root)
+                absorb("crtsh", got, {"ok": not err, "error": err, "count": len(got), "root": root})
+
+        others = [n for n in builtin if n != "crtsh"]
+        if others:
+            def one(root: str) -> tuple[dict[str, set[str]], dict[str, Any]]:
+                return run_builtin_passive(root, others)
+
+            with ThreadPoolExecutor(max_workers=max(1, args.parallel_roots)) as ex:
+                futs = {ex.submit(one, r): r for r in roots}
+                for fut in as_completed(futs):
+                    got, health = fut.result()
+                    for src, hosts in got.items():
+                        absorb(src, hosts, health.get(src) or {})
         for src, hosts in builtin_maps.items():
             builtin_health.setdefault(src, {})["count"] = len(hosts)
             fails = int(builtin_health[src].get("fail") or 0)
@@ -769,6 +779,9 @@ def main() -> int:
         "fake_ip_ratio": fake_ratio,
     }
     write_outputs(outdir, roots, by_source, resolved_rows, meta)
+    from common.persist import finish_collector
+
+    finish_collector("3", outdir, getattr(args, "run_id", "") or "")
     if status == "failed":
         return 3
     return 0

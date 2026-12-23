@@ -22,7 +22,6 @@ import shutil
 import ssl
 import subprocess
 import sys
-import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -34,6 +33,7 @@ if str(WORKSPACE) not in sys.path:
 
 from common.assets import read_lines as load_lines  # noqa: E402
 from common.bins import which_tool  # noqa: E402
+from common.crtsh import fetch_rows, names_from_rows  # noqa: E402
 from common.runtime import load_dotenv  # noqa: E402
 from common.shodan_client import collect_shodan, shodan_key  # noqa: E402
 
@@ -87,30 +87,14 @@ def normalize_host(h: str) -> str:
 
 
 def fetch_crtsh(domain: str) -> set[str]:
-    import time
-
-    q = urllib.parse.quote(f"%.{domain}")
-    url = f"https://crt.sh/?q={q}&output=json"
-    req = urllib.request.Request(url, headers={"User-Agent": "src-targetsGet-step45/1.0"})
-    last: Exception | None = None
-    data = None
-    for i in range(3):
-        try:
-            with OP.open(req, timeout=90) as r:
-                data = json.loads(r.read().decode("utf-8", errors="replace"))
-            last = None
-            break
-        except Exception as exc:  # noqa: BLE001
-            last = exc
-            time.sleep(1.2 * (2**i))
-    if last:
-        raise last
+    data, meta = fetch_rows(domain)
     names: set[str] = set()
-    for row in data if isinstance(data, list) else []:
-        for part in re.split(r"[\n,]", row.get("name_value") or ""):
-            h = normalize_host(part)
-            if h.endswith(domain):
-                names.add(h)
+    for part in names_from_rows(data):
+        h = normalize_host(part)
+        if h == domain or h.endswith("." + domain):
+            names.add(h)
+    tag = "cache" if meta.get("cached") else str(meta.get("query") or "full")
+    print(f"  [crtsh] via {tag}", flush=True)
     return names
 
 
@@ -275,6 +259,7 @@ def main() -> int:
     ap.add_argument("--shodan-org-search", action="store_true", help="额外做 ssl:\"组织名\"（默认关，省额度且防污染）")
     ap.add_argument("--skip-crtsh", action="store_true")
     ap.add_argument("--skip-tlsx", action="store_true")
+    ap.add_argument("--run-id", default="", help="跑次 ID，结束时写入 PostgreSQL")
     args = ap.parse_args()
 
     load_dotenv()
@@ -590,6 +575,9 @@ def main() -> int:
         ),
         flush=True,
     )
+    from common.persist import finish_collector
+
+    finish_collector("45", outdir, getattr(args, "run_id", "") or "")
     return 0
 
 

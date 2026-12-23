@@ -26,7 +26,7 @@ from typing import Any, Callable
 ROOT = Path(__file__).resolve().parent
 WORKSPACE = ROOT.parent
 PY = sys.executable
-PIPELINE_VERSION = "8.9.0"
+PIPELINE_VERSION = "8.11.0"
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 if str(WORKSPACE) not in sys.path:
@@ -35,6 +35,7 @@ if str(WORKSPACE) not in sys.path:
 from common.assets import (  # noqa: E402
     dedupe_hosts,
     dedupe_urls,
+    file_sha256,
     inputs_hash,
     merge_host_files,
     normalize_host,
@@ -45,9 +46,16 @@ from common.layout import canonical_stage, stage_dir  # noqa: E402
 from common.progress import build_progress  # noqa: E402
 from common.rank import cap_ranked, rank_hosts, rank_urls  # noqa: E402
 from common.runtime import atomic_write_json, load_dotenv  # noqa: E402
-from common.daxin import analyze_new_hosts, new_hosts_against_baseline, write_daxin_outputs  # noqa: E402
+from common import db  # noqa: E402
+from common.persist import export_lines, persist_run_meta, persist_stage_dir  # noqa: E402
+from common.daxin import analyze_new_hosts, write_daxin_outputs  # noqa: E402
 from common.host_ports import urls_for_host_ports  # noqa: E402
-from common.snapshot import find_prev_snapshot, write_snapshot_and_diff  # noqa: E402
+from common.snapshot import (  # noqa: E402
+    build_snapshot,
+    diff_snapshots,
+    find_prev_snapshot,
+    write_snapshot_and_diff,
+)
 
 load_dotenv()
 
@@ -55,20 +63,24 @@ STEP_SCRIPTS = {
     "12": WORKSPACE / "collectors" / "icp.py",
     "3": WORKSPACE / "collectors" / "subdomains.py",
     "3b": WORKSPACE / "collectors" / "urls.py",
+    "plat": WORKSPACE / "collectors" / "platforms.py",
     "45": WORKSPACE / "collectors" / "certs.py",
     "6": WORKSPACE / "collectors" / "landing.py",
     "7": WORKSPACE / "collectors" / "probe.py",
 }
+
+STAGE_SEQ = ["12", "3", "3b", "plat", "3bjs", "45", "45js", "merge", "6", "daxin", "7"]
 
 # 依赖：完成这些步骤后才能跑
 DEPS: dict[str, list[str]] = {
     "12": [],
     "3": ["12"],
     "3b": ["12"],
+    "plat": ["12"],
     "3bjs": ["3", "3b"],
     "45": ["12", "3"],
     "45js": ["45"],
-    "merge": ["3", "3b", "3bjs", "45", "45js"],
+    "merge": ["3", "3b", "plat", "3bjs", "45", "45js"],
     "6": ["merge"],
     "daxin": ["6"],
     "7": ["daxin"],
@@ -84,6 +96,18 @@ PROFILES: dict[str, dict[str, Any]] = {
         "step3b_jsluice": False,
         "step3b_max_js": 0,
         "step3b_max_html": 0,
+        "plat": False,
+        "plat_github": False,
+        "plat_gitee": False,
+        "plat_postman": False,
+        "plat_swaggerhub": False,
+        "plat_apifox": False,
+        "plat_github_queries": 0,
+        "plat_raw_files": 0,
+        "plat_postman_collections": 0,
+        "plat_gitee_pages": 0,
+        "plat_swagger_specs": 0,
+        "plat_apifox_docs": 0,
         "step45": False,
         "step45_js": False,
         "step45_js_max_hosts": 0,
@@ -108,6 +132,18 @@ PROFILES: dict[str, dict[str, Any]] = {
         "step3b_jsluice": False,
         "step3b_max_js": 80,
         "step3b_max_html": 40,
+        "plat": True,
+        "plat_github": True,
+        "plat_gitee": True,
+        "plat_postman": True,
+        "plat_swaggerhub": False,
+        "plat_apifox": False,
+        "plat_github_queries": 8,
+        "plat_raw_files": 40,
+        "plat_postman_collections": 15,
+        "plat_gitee_pages": 2,
+        "plat_swagger_specs": 0,
+        "plat_apifox_docs": 0,
         "step45": True,
         "step45_uncover": False,
         "step45_js": True,
@@ -133,6 +169,18 @@ PROFILES: dict[str, dict[str, Any]] = {
         "step3b_jsluice": True,
         "step3b_max_js": 200,
         "step3b_max_html": 120,
+        "plat": True,
+        "plat_github": True,
+        "plat_gitee": True,
+        "plat_postman": True,
+        "plat_swaggerhub": True,
+        "plat_apifox": True,
+        "plat_github_queries": 20,
+        "plat_raw_files": 120,
+        "plat_postman_collections": 40,
+        "plat_gitee_pages": 3,
+        "plat_swagger_specs": 12,
+        "plat_apifox_docs": 8,
         "step45": True,
         "step45_uncover": True,
         "step45_engines": "auto",
@@ -191,6 +239,7 @@ class Pipeline:
         self.merged = self.outdir / "merged"
         self.state_path = self.outdir / "pipeline_state.json"
         self._lock = threading.Lock()
+        self._cache_outputs: dict[str, dict[str, str]] = {}
         self.state: dict[str, Any] = {
             "run_id": self.outdir.name,
             "profile": cfg.profile,
@@ -202,11 +251,32 @@ class Pipeline:
         }
 
     # ----- state -----
+    def _db_on(self) -> bool:
+        try:
+            return db.tracks_outdir(self.outdir)
+        except Exception:  # noqa: BLE001
+            return False
+
     def _save(self) -> None:
         with self._lock:
             self.state_path.parent.mkdir(parents=True, exist_ok=True)
             atomic_write_json(self.state_path, self.state)
             atomic_write_json(self.outdir / "progress.json", build_progress(self.state))
+        if self._db_on():
+            try:
+                persist_run_meta(self.outdir, self.outdir.name)
+                db.ensure_run(
+                    self.outdir.name,
+                    profile=str(self.state.get("profile") or self.cfg.profile),
+                    status=str(self.state.get("status") or ""),
+                    outdir=str(self.outdir),
+                    started_at=str(self.state.get("started_at") or ""),
+                    finished_at=str(self.state.get("finished_at") or ""),
+                    error=str(self.state.get("error") or ""),
+                    pipeline_state=self.state,
+                )
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"[db] save run failed: {exc}")
 
     def _step_dir(self, sid: str) -> Path:
         return stage_dir(self.outdir, sid)
@@ -222,7 +292,7 @@ class Pipeline:
                 return False
             if self.cfg.only:
                 return bool(self.cfg.only & {"3b", "3bjs", "3", "6", "7", "merge"})
-            order = ["12", "3", "3b", "3bjs", "45", "45js", "merge", "6", "daxin", "7"]
+            order = STAGE_SEQ
             if self.cfg.from_step and self.cfg.from_step in order:
                 return order.index("3bjs") >= order.index(self.cfg.from_step)
             return True
@@ -231,7 +301,7 @@ class Pipeline:
                 return False
             if self.cfg.only:
                 return bool(self.cfg.only & {"45", "45js", "merge", "6", "7", "daxin"})
-            order = ["12", "3", "3b", "3bjs", "45", "45js", "merge", "6", "daxin", "7"]
+            order = STAGE_SEQ
             if self.cfg.from_step and self.cfg.from_step in order:
                 return order.index("45js") >= order.index(self.cfg.from_step)
             return True
@@ -240,7 +310,7 @@ class Pipeline:
                 return False
             if self.cfg.only:
                 return bool(self.cfg.only & {"daxin", "7"})
-            order = ["12", "3", "3b", "3bjs", "45", "45js", "merge", "6", "daxin", "7"]
+            order = STAGE_SEQ
             if self.cfg.from_step and self.cfg.from_step in order:
                 return order.index("daxin") >= order.index(self.cfg.from_step)
             return True
@@ -252,7 +322,7 @@ class Pipeline:
                 return False
         if sid in self.cfg.skip:
             return False
-        order = ["12", "3", "3b", "3bjs", "45", "45js", "merge", "6", "daxin", "7"]
+        order = STAGE_SEQ
         if self.cfg.from_step:
             if self.cfg.from_step not in order:
                 return True
@@ -260,25 +330,25 @@ class Pipeline:
         return True
 
     def _fingerprint(self, sid: str) -> str:
-        parts = [PIPELINE_VERSION, sid]
-        script = STEP_SCRIPTS.get(sid) or (STEP_SCRIPTS.get("3b") if sid == "3bjs" else None)
-        files = [script] if script else []
-        files += [
-            ROOT / "pipeline.py",
-            ROOT / "dedupe.py",
-            WORKSPACE / "common" / "netguard.py",
-            WORKSPACE / "common" / "http_classify.py",
-            WORKSPACE / "common" / "rank.py",
-            WORKSPACE / "common" / "js_extract.py",
-            WORKSPACE / "common" / "daxin.py",
-            WORKSPACE / "common" / "sourcemap.py",
-            WORKSPACE / "common" / "snapshot.py",
-            WORKSPACE / "common" / "host_ports.py",
+        parts = [
+            PIPELINE_VERSION,
+            sid,
+            json.dumps(self.cfg.profile_opts(), sort_keys=True, ensure_ascii=False, default=str),
         ]
-        for p in files:
-            if p and p.exists():
-                st = p.stat()
-                parts.append(f"{p.name}:{st.st_mtime_ns}:{st.st_size}")
+        files = [ROOT / "pipeline.py", ROOT / "dedupe.py"]
+        files += sorted((WORKSPACE / "common").glob("*.py"))
+        files += sorted((WORKSPACE / "collectors").glob("*.py"))
+        files += sorted((WORKSPACE / "collectors" / "wordlists").glob("*.txt"))
+        main_finger = WORKSPACE / "collectors" / "finger_builtin.json"
+        if main_finger.exists():
+            files.append(main_finger)
+        for p in dict.fromkeys(files):
+            if p.exists() and p.is_file():
+                try:
+                    rel = str(p.relative_to(WORKSPACE)).replace("\\", "/")
+                except ValueError:
+                    rel = p.name
+                parts.append(f"{rel}:{file_sha256(p)}")
         return "|".join(parts)
 
     def _read_step_summary(self, sid: str) -> dict[str, Any]:
@@ -324,8 +394,30 @@ class Pipeline:
             return False
         if meta.get("status") != "ok":
             return False
+        outputs = meta.get("outputs") or {}
+        if isinstance(outputs, dict):
+            for raw in outputs.values():
+                if not raw:
+                    continue
+                p = Path(str(raw))
+                if not p.is_absolute():
+                    p = self.outdir / p
+                if not p.exists():
+                    return False
         ih = inputs_hash(input_paths, extra=extra + "|" + self._fingerprint(sid))
-        return meta.get("input_hash") == ih
+        hit = meta.get("input_hash") == ih
+        if hit and self._db_on():
+            try:
+                row = db.get_stage(self.outdir.name, sid)
+                if not row or str(row.get("status") or "") != "ok" or str(row.get("input_hash") or "") != ih:
+                    hit = False
+                elif not db.stage_has_results(self.outdir.name, sid) and sid not in {"45js", "daxin"}:
+                    hit = False
+            except Exception:  # noqa: BLE001
+                hit = False
+        if hit:
+            self._cache_outputs[sid] = dict(outputs) if isinstance(outputs, dict) else {}
+        return hit
 
     def _mark(
         self,
@@ -339,6 +431,8 @@ class Pipeline:
         skipped: bool = False,
         elapsed: float = 0.0,
     ) -> None:
+        if outputs is None:
+            outputs = self._cache_outputs.pop(sid, {}) if skipped else {}
         info = {
             "status": status,
             "skipped": skipped,
@@ -359,6 +453,27 @@ class Pipeline:
             json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8"
         )
         self._save()
+        if self._db_on():
+            try:
+                persist_run_meta(self.outdir, self.outdir.name)
+                stage_path = self.merged if sid == "merge" else sd
+                if stage_path.exists():
+                    persist_stage_dir(self.outdir.name, sid, stage_path)
+                db.upsert_stage(
+                    self.outdir.name,
+                    sid,
+                    status=status,
+                    skipped=skipped,
+                    input_hash=input_hash,
+                    error=error,
+                    summary=self._read_step_summary(sid) if sid != "merge" else (
+                        json.loads((self.merged / "merge.json").read_text(encoding="utf-8"))
+                        if (self.merged / "merge.json").exists()
+                        else {}
+                    ),
+                )
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"[db] persist stage {sid} failed: {exc}")
 
     def _begin(self, sid: str) -> None:
         active = list(self.state.get("active") or [])
@@ -389,7 +504,10 @@ class Pipeline:
         return out
 
     def _run_py(self, sid: str, script: Path, args: list[str], timeout: int = 7200) -> tuple[int, str]:
-        abs_args = self._abs_args(args)
+        run_args = list(args)
+        if "--run-id" not in run_args:
+            run_args += ["--run-id", self.outdir.name]
+        abs_args = self._abs_args(run_args)
         cmd = [PY, str(script), *abs_args]
         self.log(f"[{sid}] $ {' '.join(cmd)}")
         if self.cfg.dry_run:
@@ -420,12 +538,53 @@ class Pipeline:
         log_path.write_text(blob, encoding="utf-8")
         return p.returncode, blob
 
+    def _hydrate_from_db(self) -> None:
+        if not self._db_on():
+            return
+        rid = self.outdir.name
+        try:
+            db.ensure_ready()
+            roots = db.list_roots(rid)
+            if roots:
+                export_lines(self.outdir / "roots.txt", roots)
+            pairs = [
+                (self._step_dir("3") / "subdomains.txt", db.list_hosts(rid, source="subdomain")),
+                (self._step_dir("3b") / "hosts_from_urljs.txt", db.list_hosts(rid, source="urljs")),
+                (self._step_dir("3b") / "js_hosts.txt", db.list_hosts(rid, source="js")),
+                (self._step_dir("3b") / "urls.txt", db.list_urls(rid, source="urljs")),
+                (self._step_dir("3b") / "js_api_urls.txt", db.list_urls(rid, source="js_api")),
+                (self._step_dir("plat") / "hosts.txt", db.list_hosts(rid, source="plat")),
+                (self._step_dir("plat") / "urls.txt", db.list_urls(rid, source="plat")),
+                (self._step_dir("45") / "hosts.txt", db.list_hosts(rid, source="step45") or db.list_cert_hosts(rid)),
+                (self._step_dir("45") / "host_ports.txt", db.list_host_ports(rid)),
+                (self._step_dir("45js") / "js_hosts.txt", db.list_hosts(rid, source="js")),
+                (self.merged / "host_pool.txt", db.list_hosts(rid, in_pool=True)),
+                (self.merged / "url_pool.txt", db.list_urls(rid, in_pool=True)),
+            ]
+            for path, items in pairs:
+                if items:
+                    export_lines(path, items)
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"[db] hydrate failed: {exc}")
+
     def _ensure_roots(self) -> Path:
         """返回 roots.txt；可由 step12 产出或用户直接提供。"""
         roots_out = self.outdir / "roots.txt"
+        if self._db_on():
+            try:
+                db_roots = db.list_roots(self.outdir.name)
+                if db_roots:
+                    write_lines(roots_out, dedupe_hosts(db_roots))
+                    self.state["artifacts"]["roots"] = str(roots_out)
+                    self._save()
+                    return roots_out
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"[db] roots lookup failed: {exc}")
         if self.cfg.roots and self.cfg.roots.exists():
             lines = dedupe_hosts(read_lines(self.cfg.roots))
             write_lines(roots_out, lines)
+            if self._db_on():
+                db.replace_roots(self.outdir.name, lines, kind="root")
             self.state["artifacts"]["roots"] = str(roots_out)
             self._save()
             return roots_out
@@ -507,7 +666,7 @@ class Pipeline:
         ih = inputs_hash([roots], extra_fp)
         self._prepare_outdir(sid)
         t0 = time.time()
-        code, _ = self._run_py(sid, STEP_SCRIPTS[sid], args, timeout=5400)
+        code, _ = self._run_py(sid, STEP_SCRIPTS[sid], args, timeout=7200)
         status = self._status_from_run(sid, code)
         if status == "failed":
             self._mark(sid, "failed", input_hash=ih, error=f"exit={code}", elapsed=time.time() - t0)
@@ -579,6 +738,77 @@ class Pipeline:
             },
         )
 
+    def step_plat(self) -> None:
+        sid = "plat"
+        opts = self.cfg.profile_opts()
+        if not opts.get("plat"):
+            self.log(f"[{sid}] skipped (profile)")
+            self._mark(sid, "ok", skipped=True)
+            return
+        if not self._wanted(sid):
+            self.log(f"[{sid}] skipped (not wanted)")
+            return
+        self._begin(sid)
+        roots = self._ensure_roots()
+        out = self._step_dir(sid)
+        args = ["-f", str(roots), "-o", str(out)]
+        entities = self.outdir / "entities.txt"
+        inputs = [roots]
+        if entities.exists():
+            args += ["--entities", str(entities)]
+            inputs.append(entities)
+        flag_map = {
+            "plat_github": "--github",
+            "plat_gitee": "--gitee",
+            "plat_postman": "--postman",
+            "plat_swaggerhub": "--swaggerhub",
+            "plat_apifox": "--apifox",
+        }
+        for key, flag in flag_map.items():
+            if opts.get(key):
+                args.append(flag)
+        args += [
+            "--github-queries",
+            str(opts.get("plat_github_queries", 8)),
+            "--raw-files",
+            str(opts.get("plat_raw_files", 40)),
+            "--postman-collections",
+            str(opts.get("plat_postman_collections", 15)),
+            "--gitee-pages",
+            str(opts.get("plat_gitee_pages", 2)),
+            "--swagger-specs",
+            str(opts.get("plat_swagger_specs", 0)),
+            "--apifox-docs",
+            str(opts.get("plat_apifox_docs", 0)),
+        ]
+        extra = " ".join(args)
+        extra_fp = extra + "|" + self._fingerprint(sid)
+        if self._should_skip_cached(sid, inputs, extra):
+            self.log(f"[{sid}] cache hit → skip")
+            self._mark(sid, "ok", input_hash=inputs_hash(inputs, extra_fp), skipped=True)
+            return
+        ih = inputs_hash(inputs, extra_fp)
+        self._prepare_outdir(sid)
+        t0 = time.time()
+        code, _ = self._run_py(sid, STEP_SCRIPTS[sid], args, timeout=3600)
+        status = self._status_from_run(sid, code)
+        if status == "failed":
+            self._mark(sid, "failed", input_hash=ih, error=f"exit={code}", elapsed=time.time() - t0)
+            if not self.cfg.keep_going:
+                raise RuntimeError(f"plat failed exit={code}")
+            return
+        self._mark(
+            sid,
+            status,
+            input_hash=ih,
+            elapsed=time.time() - t0,
+            outputs={
+                "hosts": str(out / "hosts.txt"),
+                "urls": str(out / "urls.txt"),
+                "summary": str(out / "summary.json"),
+            },
+        )
+
     def step_3b_js(self) -> None:
         """步骤 3 完成后，用新主机首页 + 3b URL 再抽一轮 JS 接口/隐藏域。"""
         sid = "3bjs"
@@ -591,6 +821,7 @@ class Pipeline:
             self.log(f"[{sid}] skipped (not wanted)")
             return
         self._begin(sid)
+        self._hydrate_from_db()
         roots = self._ensure_roots()
         out = self._step_dir("3b")
         urls_file = out / "urls.txt"
@@ -665,6 +896,7 @@ class Pipeline:
             self.log(f"[{sid}] skipped (not wanted)")
             return
         self._begin(sid)
+        self._hydrate_from_db()
         roots = self._ensure_roots()
         out = self._step_dir(sid)
         hosts = self._step_dir("3") / "subdomains.txt"
@@ -689,7 +921,7 @@ class Pipeline:
         ih = inputs_hash(inputs, extra_fp)
         self._prepare_outdir(sid)
         t0 = time.time()
-        code, _ = self._run_py(sid, STEP_SCRIPTS[sid], args, timeout=3600)
+        code, _ = self._run_py(sid, STEP_SCRIPTS[sid], args, timeout=5400)
         status = self._status_from_run(sid, code)
         if status == "failed":
             self._mark(sid, "failed", input_hash=ih, error=f"exit={code}", elapsed=time.time() - t0)
@@ -716,6 +948,7 @@ class Pipeline:
             self.log(f"[{sid}] skipped (not wanted)")
             return
         self._begin(sid)
+        self._hydrate_from_db()
         out = self._step_dir(sid)
         cert_hosts = read_lines(self._step_dir("45") / "hosts.txt")
         known = set(
@@ -727,6 +960,7 @@ class Pipeline:
             )
         )
         newcomers = [h for h in dedupe_hosts(cert_hosts) if h not in known]
+        ranked_newcomers = rank_hosts(newcomers, new_hosts=set(newcomers))
         extra = f"45js|{len(newcomers)}|{len(cert_hosts)}"
         extra_fp = extra + "|" + self._fingerprint(sid)
         inputs = [p for p in (self._step_dir("45") / "hosts.txt",) if p.exists()]
@@ -752,7 +986,7 @@ class Pipeline:
             self._mark(sid, "ok", input_hash=ih, elapsed=time.time() - t0, outputs={"summary": str(out / "summary.json")})
             return
         analysis = analyze_new_hosts(
-            newcomers,
+            ranked_newcomers[:cap],
             roots,
             max_hosts=cap,
             max_js=max(20, min(120, cap * 2)),
@@ -760,8 +994,9 @@ class Pipeline:
         )
         payload = {
             "mode": "cert_js",
-            "new_hosts": newcomers,
-            "new_hosts_capped": newcomers[:cap],
+            "new_hosts": ranked_newcomers,
+            "new_hosts_capped": ranked_newcomers[:cap],
+            "new_hosts_truncated": ranked_newcomers[cap:],
             **analysis,
         }
         write_daxin_outputs(out, payload)
@@ -788,16 +1023,18 @@ class Pipeline:
             # from_step 在 6 之后才跳过 merge；only 含 6 时仍要
             if self.cfg.from_step and self.cfg.from_step in ("6", "7", "daxin"):
                 pass
-            elif self.cfg.only and not (self.cfg.only & {"6", "7", "merge", "45js", "daxin"}):
+            elif self.cfg.only and not (self.cfg.only & {"6", "7", "merge", "45js", "daxin", "plat"}):
                 return
         self._begin(sid)
         self.merged.mkdir(parents=True, exist_ok=True)
+        self._hydrate_from_db()
         roots = self._ensure_roots()
         sources = [
             roots,
             self._step_dir("3") / "subdomains.txt",
             self._step_dir("3b") / "hosts_from_urljs.txt",
             self._step_dir("3b") / "js_hosts.txt",
+            self._step_dir("plat") / "hosts.txt",
             self._step_dir("45") / "hosts.txt",
             self._step_dir("45js") / "js_hosts.txt",
         ]
@@ -822,6 +1059,7 @@ class Pipeline:
         url_evidence = list(
             dict.fromkeys(
                 read_lines(self._step_dir("3b") / "urls.txt")
+                + read_lines(self._step_dir("plat") / "urls.txt")
                 + read_lines(self._step_dir("45js") / "js_urls.txt")
                 + read_lines(self._step_dir("45js") / "js_api_urls.txt")
             )
@@ -866,6 +1104,7 @@ class Pipeline:
                 "unique_capped": len(capped_urls),
                 "truncated": len(dropped_urls),
                 "from_3b": len(url_evidence),
+                "from_plat": len(read_lines(self._step_dir("plat") / "urls.txt")),
                 "from_js_api": len(js_api),
                 "from_js_hosts": len(js_hosts),
             },
@@ -890,6 +1129,7 @@ class Pipeline:
             return
         self._begin(sid)
         opts = self.cfg.profile_opts()
+        self._hydrate_from_db()
         host_pool = self.merged / "host_pool.txt"
         if not host_pool.exists():
             self.step_merge()
@@ -906,8 +1146,10 @@ class Pipeline:
             str(opts.get("max_hosts", 200)),
             "--httpx",
         ]
+        input_paths = [host_pool]
         if roots.exists() and roots.stat().st_size > 0:
             args += ["--roots-file", str(roots)]
+            input_paths.append(roots)
         if opts.get("step6_ip2host"):
             args.append("--ip2host")
         else:
@@ -915,27 +1157,32 @@ class Pipeline:
         resolved = self._step_dir("3") / "resolved.jsonl"
         if resolved.exists() and resolved.stat().st_size > 0:
             args += ["--dnsx-jsonl", str(resolved)]
+            input_paths.append(resolved)
         extra_ips = self._step_dir("45") / "ips.txt"
         extra_map = self._step_dir("45") / "ip_hosts.json"
         extra_ports = self._step_dir("45") / "ip_ports.txt"
         extra_host_ports = self._step_dir("45") / "host_ports.txt"
         if extra_ips.exists() and extra_ips.stat().st_size > 0:
             args += ["--extra-ips-file", str(extra_ips)]
+            input_paths.append(extra_ips)
         if extra_map.exists() and extra_map.stat().st_size > 0:
             args += ["--extra-ip-hosts", str(extra_map)]
+            input_paths.append(extra_map)
         if extra_ports.exists() and extra_ports.stat().st_size > 0:
             args += ["--extra-ports-file", str(extra_ports)]
+            input_paths.append(extra_ports)
         if extra_host_ports.exists() and extra_host_ports.stat().st_size > 0:
             args += ["--extra-host-ports-file", str(extra_host_ports)]
+            input_paths.append(extra_host_ports)
         if extra_ips.exists() and extra_ips.stat().st_size > 0 and opts.get("step6_ip2host"):
             args += ["--ip2host-max-ips", "80"]
         extra = " ".join(args)
         extra_fp = extra + "|" + self._fingerprint(sid)
-        if self._should_skip_cached(sid, [host_pool], extra):
+        if self._should_skip_cached(sid, input_paths, extra):
             self.log(f"[{sid}] cache hit → skip")
-            self._mark(sid, "ok", input_hash=inputs_hash([host_pool], extra_fp), skipped=True)
+            self._mark(sid, "ok", input_hash=inputs_hash(input_paths, extra_fp), skipped=True)
             return
-        ih = inputs_hash([host_pool], extra_fp)
+        ih = inputs_hash(input_paths, extra_fp)
         self._prepare_outdir(sid)
         t0 = time.time()
         code, _ = self._run_py(sid, STEP_SCRIPTS[sid], args, timeout=7200)
@@ -1009,6 +1256,7 @@ class Pipeline:
             self.log(f"[{sid}] skipped (not wanted)")
             return
         self._begin(sid)
+        self._hydrate_from_db()
         out = self._step_dir(sid)
         host_pool = self.merged / "host_pool.txt"
         host_all = self.merged / "host_pool_all.txt"
@@ -1038,11 +1286,33 @@ class Pipeline:
             self.log("[daxin] baseline only")
             return
         roots = read_lines(self.outdir / "roots.txt") or self._ensure_roots()
-        newcomers = new_hosts_against_baseline(current, prev)
+        current_snap = build_snapshot(self.outdir)
+        delta = diff_snapshots(prev, current_snap)
+        newcomers = list((delta.get("hosts") or {}).get("added") or [])
+        url_hosts = {
+            h
+            for h in (
+                normalize_host(u)
+                for u in (current_snap.get("urls") or []) + read_lines(self.merged / "url_pool_all.txt")
+            )
+            if h
+        }
+        ranked_newcomers = rank_hosts(newcomers, url_hosts=url_hosts, new_hosts=set(newcomers))
         cap = int(opts.get("daxin_max_hosts", 40) or 40)
-        self.log(f"[daxin] prev={prev.get('run_id')} new_hosts={len(newcomers)} cap={cap}")
+        change_queue = {
+            "new_hosts": ranked_newcomers,
+            "new_hosts_to_analyze": ranked_newcomers[:cap],
+            "new_hosts_truncated": ranked_newcomers[cap:],
+            "new_urls": rank_urls(list((delta.get("urls") or {}).get("added") or [])),
+            "new_host_ports": list((delta.get("host_ports") or {}).get("added") or []),
+            "new_cert_hosts": list((delta.get("cert_hosts") or {}).get("added") or []),
+        }
+        self.log(
+            f"[daxin] prev={prev.get('run_id')} new_hosts={len(ranked_newcomers)} "
+            f"to_analyze={len(ranked_newcomers[:cap])} cap={cap}"
+        )
         analysis = analyze_new_hosts(
-            newcomers,
+            ranked_newcomers[:cap],
             roots,
             max_hosts=cap,
             max_js=max(20, min(120, cap * 2)),
@@ -1051,8 +1321,10 @@ class Pipeline:
         payload = {
             "mode": "increment",
             "prev_run": prev.get("run_id"),
-            "new_hosts": newcomers,
-            "new_hosts_capped": newcomers[:cap],
+            "new_hosts": ranked_newcomers,
+            "new_hosts_capped": ranked_newcomers[:cap],
+            "new_hosts_truncated": ranked_newcomers[cap:],
+            "change_queue": change_queue,
             **analysis,
         }
         write_daxin_outputs(out, payload)
@@ -1099,6 +1371,7 @@ class Pipeline:
             self.log(f"[{sid}] skipped (not wanted)")
             return
         self._begin(sid)
+        self._hydrate_from_db()
         opts = self.cfg.profile_opts()
         max_urls = int(opts.get("max_urls", 200))
         targets: Path | None = None
@@ -1198,13 +1471,15 @@ class Pipeline:
             else:
                 self._ensure_roots()
 
-            # Wave 2: 3 ∥ 3b
+            # Wave 2: 3 ∥ 3b ∥ plat
             jobs = []
-            with ThreadPoolExecutor(max_workers=2) as pool:
+            with ThreadPoolExecutor(max_workers=3) as pool:
                 if self._wanted("3"):
                     jobs.append(pool.submit(self._safe, "3", self.step_3))
                 if self._wanted("3b"):
                     jobs.append(pool.submit(self._safe, "3b", self.step_3b))
+                if self._wanted("plat"):
+                    jobs.append(pool.submit(self._safe, "plat", self.step_plat))
                 errors: list[str] = []
                 for fut in as_completed(jobs):
                     err = fut.result()
@@ -1243,7 +1518,24 @@ class Pipeline:
                 self.state["status"] = "ok"
             self.state["finished_at"] = utc_now()
             try:
-                diff = write_snapshot_and_diff(self.outdir, self.outdir.parent)
+                complete_scope = self.state["status"] == "ok" and not bool(
+                    self.cfg.only or self.cfg.skip or self.cfg.from_step or self.cfg.targets or self.cfg.dry_run
+                )
+                coverage = {
+                    sid: {
+                        "status": str((info or {}).get("status") or ""),
+                        "skipped": bool((info or {}).get("skipped")),
+                        "error": str((info or {}).get("error") or ""),
+                    }
+                    for sid, info in (self.state.get("steps") or {}).items()
+                }
+                diff = write_snapshot_and_diff(
+                    self.outdir,
+                    self.outdir.parent,
+                    complete_scope=complete_scope,
+                    pipeline_status=str(self.state["status"]),
+                    coverage=coverage,
+                )
                 self.state["asset_diff"] = {
                     "score": diff.get("score"),
                     "hosts_added": (diff.get("hosts") or {}).get("added_count"),
@@ -1251,6 +1543,7 @@ class Pipeline:
                     "live_added": (diff.get("display_urls") or {}).get("added_count")
                     or (diff.get("live_urls") or {}).get("added_count"),
                     "display_added": (diff.get("display_urls") or {}).get("added_count"),
+                    "baseline_written": diff.get("baseline_written"),
                 }
             except Exception as exc:  # noqa: BLE001
                 self.log(f"[snapshot] skip: {exc}")
@@ -1287,7 +1580,8 @@ class Pipeline:
             "pipeline_version": PIPELINE_VERSION,
             "asset_diff": self.state.get("asset_diff"),
             "heuristics": [
-                "step3 ∥ step3b after roots",
+                "step3 ∥ step3b ∥ plat after roots",
+                "plat collects scoped hosts/URLs from GitHub, Gitee, Postman and docs",
                 "step3bjs extracts JS APIs/hosts after subdomains",
                 "daxin: baseline first; later runs probe new hosts including 40x, then JS/sourcemap",
                 "45js: cert/mapping hosts missed by 3bjs get JS and sourcemap",
@@ -1317,7 +1611,7 @@ def parse_args(argv: list[str] | None = None) -> RunConfig:
     )
     ap.add_argument("--force", action="store_true", help="忽略缓存强制重跑")
     ap.add_argument("--keep-going", action="store_true", help="单步失败继续")
-    ap.add_argument("--only", default="", help="只跑这些步骤，逗号分隔：12,3,3b,3bjs,45,45js,6,daxin,7")
+    ap.add_argument("--only", default="", help="只跑这些步骤，逗号分隔：12,3,3b,plat,3bjs,45,45js,6,daxin,7")
     ap.add_argument("--skip", default="", help="跳过步骤，逗号分隔")
     ap.add_argument("--from-step", default=None, help="从某步开始（含）")
     ap.add_argument("--dry-run", action="store_true")

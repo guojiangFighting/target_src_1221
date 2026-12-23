@@ -3,6 +3,7 @@
 """打新（新资产）：快照与差异。漏洞验证不在本层。"""
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -83,8 +84,37 @@ def _display_urls(outdir: Path, classify: Any) -> list[str]:
 
 
 def build_snapshot(outdir: Path) -> dict[str, Any]:
+    try:
+        from common import db
+        from common.persist import persist_run_dir
+
+        if db.tracks_outdir(outdir):
+            persist_run_dir(outdir, outdir.name)
+            hosts = db.list_hosts(outdir.name, in_pool=True) or db.list_hosts(outdir.name)
+            urls = db.list_urls(outdir.name, in_pool=True) or db.list_urls(outdir.name)
+            live = db.list_urls(outdir.name, live=True)
+            classify = db.list_classify(outdir.name)
+            classified_urls = [str(r.get("url") or "") for r in classify if r.get("url")]
+            display = [str(r.get("url")) for r in classify if r.get("url") and r.get("display_eligible")]
+            if not display:
+                display = _display_urls(outdir, classify)
+            return {
+                "kind": "asset_snapshot",
+                "definition": "new_assets",
+                "captured_at": utc_now(),
+                "run_id": outdir.name,
+                "hosts": sorted(set(hosts)),
+                "cert_hosts": db.list_cert_hosts(outdir.name) or _cert_hosts(outdir),
+                "host_ports": db.list_host_ports(outdir.name) or _host_ports(outdir),
+                "urls": sorted(set(urls)),
+                "live_urls": sorted(set(live)),
+                "display_urls": sorted(set(display)),
+                "classified_urls": sorted(set(classified_urls)),
+            }
+    except Exception:  # noqa: BLE001
+        pass
     hosts = _lines(outdir / "merged" / "host_pool_all.txt") or _lines(outdir / "merged" / "host_pool.txt")
-    urls = _lines(outdir / "merged" / "url_pool.txt")
+    urls = _lines(outdir / "merged" / "url_pool_all.txt") or _lines(outdir / "merged" / "url_pool.txt")
     live = _lines(artifact(outdir, "7", "live_urls.txt"))
     classify = _read_json(artifact(outdir, "7", "classify.json")) or []
     classified_urls = []
@@ -153,9 +183,39 @@ def run_target_key(outdir: Path) -> str:
     return f"e:{ents}|r:{rs}"
 
 
-def find_prev_snapshot(outdir: Path, runs_root: Path) -> dict[str, Any] | None:
+def run_target_profile(outdir: Path) -> str:
+    for name in ("target.json", "run_config.json", "pipeline_state.json"):
+        data = _read_json(outdir / name)
+        if isinstance(data, dict) and data.get("profile"):
+            return str(data["profile"])
+    return ""
+
+
+def snapshot_scope(outdir: Path) -> tuple[str, str, str]:
     key = run_target_key(outdir)
-    candidates: list[Path] = []
+    profile = run_target_profile(outdir)
+    digest = hashlib.sha256(f"{key}|profile:{profile}".encode("utf-8")).hexdigest()[:16]
+    return key, profile, digest
+
+
+def find_prev_snapshot(outdir: Path, runs_root: Path) -> dict[str, Any] | None:
+    try:
+        from common import db
+
+        if db.tracks_outdir(outdir) or db.tracks_outdir(runs_root):
+            db.ensure_ready()
+            key, _, want_scope = snapshot_scope(outdir)
+            found = db.find_prev_complete_snapshot(
+                target_key=key,
+                scope_hash=want_scope,
+                exclude_run_id=outdir.name,
+            )
+            if found:
+                return found
+    except Exception:  # noqa: BLE001
+        pass
+    key, _, want_scope = snapshot_scope(outdir)
+    candidates: list[tuple[str, float, dict[str, Any]]] = []
     if runs_root.exists():
         for p in runs_root.iterdir():
             if not p.is_dir() or p.name == outdir.name:
@@ -165,22 +225,57 @@ def find_prev_snapshot(outdir: Path, runs_root: Path) -> dict[str, Any] | None:
             if run_target_key(p) != key:
                 continue
             sp = p / "snapshot.json"
-            if sp.exists():
-                candidates.append(sp)
+            if not sp.exists():
+                continue
+            snap = _read_json(sp)
+            if not isinstance(snap, dict):
+                continue
+            if snap.get("complete_scope") is not True or snap.get("pipeline_status") != "ok":
+                continue
+            if snap.get("scope_hash") != want_scope:
+                continue
+            candidates.append((str(snap.get("captured_at") or ""), sp.stat().st_mtime, snap))
     if not candidates:
         return None
-    candidates.sort(key=lambda x: x.stat().st_mtime, reverse=True)
-    prev = _read_json(candidates[0])
-    return prev if isinstance(prev, dict) else None
+    candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    return candidates[0][2]
 
 
-def write_snapshot_and_diff(outdir: Path, runs_root: Path) -> dict[str, Any]:
+def write_snapshot_and_diff(
+    outdir: Path,
+    runs_root: Path,
+    *,
+    complete_scope: bool = True,
+    pipeline_status: str = "ok",
+    coverage: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     snap = build_snapshot(outdir)
-    key = run_target_key(outdir)
+    key, profile, scope = snapshot_scope(outdir)
+    baseline_ok = bool(complete_scope and pipeline_status == "ok")
     snap["target_key"] = key
-    (outdir / "snapshot.json").write_text(json.dumps(snap, ensure_ascii=False, indent=2), encoding="utf-8")
+    snap["profile"] = profile
+    snap["scope_hash"] = scope
+    snap["complete_scope"] = baseline_ok
+    snap["pipeline_status"] = pipeline_status
+    snap["coverage"] = coverage or {}
+    if baseline_ok:
+        (outdir / "snapshot.json").write_text(json.dumps(snap, ensure_ascii=False, indent=2), encoding="utf-8")
+    else:
+        (outdir / "partial_snapshot.json").write_text(json.dumps(snap, ensure_ascii=False, indent=2), encoding="utf-8")
     prev = find_prev_snapshot(outdir, runs_root)
     diff = diff_snapshots(prev if isinstance(prev, dict) else None, snap)
     diff["target_key"] = key
+    diff["scope_hash"] = scope
+    diff["baseline_written"] = baseline_ok
     (outdir / "diff.json").write_text(json.dumps(diff, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        from common import db
+        from common.persist import persist_run_dir
+
+        if db.tracks_outdir(outdir):
+            persist_run_dir(outdir, outdir.name)
+            db.save_snapshot(outdir.name, snap)
+            db.save_diff(outdir.name, diff)
+    except Exception:  # noqa: BLE001
+        pass
     return diff

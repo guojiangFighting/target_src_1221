@@ -46,6 +46,13 @@ class DeepProfileTests(unittest.TestCase):
         self.assertTrue(deep.get("step6_ip2host"))
         self.assertFalse(PROFILES["standard"].get("step3b_jsluice"))
         self.assertFalse(PROFILES["quick"].get("step3b_jsluice"))
+        self.assertFalse(PROFILES["quick"].get("plat"))
+        self.assertTrue(PROFILES["standard"].get("plat_github"))
+        self.assertTrue(PROFILES["standard"].get("plat_gitee"))
+        self.assertTrue(PROFILES["standard"].get("plat_postman"))
+        self.assertFalse(PROFILES["standard"].get("plat_swaggerhub"))
+        self.assertTrue(PROFILES["deep"].get("plat_swaggerhub"))
+        self.assertTrue(PROFILES["deep"].get("plat_apifox"))
 
 
 class ProgressTests(unittest.TestCase):

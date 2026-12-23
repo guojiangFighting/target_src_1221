@@ -3,8 +3,9 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0f172a" />
   <title>Asset Desk · SRC Targets</title>
-  <link rel="stylesheet" href="/static/styles.css?v=14" />
+  <link rel="stylesheet" href="/static/styles.css?v=23" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Fira+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -22,14 +23,18 @@
         </div>
         <div>
           <div class="brand-name">Asset Desk</div>
-          <div class="brand-sub">SRC · inventory first</div>
+          <div class="brand-sub">资产库存台</div>
         </div>
       </div>
 
       <nav class="rail-nav">
         <button type="button" class="rail-item active" data-view="assets" aria-current="page">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
-          资产库存
+          打新资产
+        </button>
+        <button type="button" class="rail-item" data-view="baseline">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/><circle cx="18" cy="17" r="2"/></svg>
+          基线资产
         </button>
         <button type="button" class="rail-item" data-view="scans">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h14"/><circle cx="18" cy="12" r="2"/></svg>
@@ -54,9 +59,18 @@
           <p id="pageDesc" class="lede">默认只看可测站点，噪声页可手动展开</p>
         </div>
         <div class="topbar-tools">
+          <details class="auth-box" id="authBox">
+            <summary class="btn">API Token</summary>
+            <form id="authForm" class="auth-form">
+              <label class="sr-only" for="apiToken">API Token</label>
+              <input id="apiToken" name="apiToken" type="password" placeholder="STEP8_TOKEN" autocomplete="off" />
+              <button type="submit" class="btn">保存</button>
+              <p id="authMsg" class="form-msg" role="status" aria-live="polite"></p>
+            </form>
+          </details>
           <label class="field-inline">
             <span class="sr-only">选择跑次</span>
-            <select id="runSelect"></select>
+            <select id="runSelect" name="run"></select>
           </label>
           <button type="button" class="btn" id="btnRefresh">刷新</button>
         </div>
@@ -64,43 +78,52 @@
 
       <main id="main">
         <section class="view active" id="view-assets" aria-labelledby="pageTitle">
+          <p id="invStatus" class="inv-status" role="status" aria-live="polite" hidden></p>
+          <p id="contextLine" class="context-line" hidden></p>
           <div class="kpi-strip" id="kpiRow" role="group" aria-label="库存摘要"></div>
-          <div class="panel increment-panel" id="incrementPanel" hidden>
-            <div class="detail-head">
-              <h2>打新：相对基线的增量</h2>
+          <details class="kpi-more" id="kpiMore">
+            <summary>采集明细</summary>
+            <div class="kpi-strip secondary" id="kpiMoreRow" role="group" aria-label="采集明细"></div>
+          </details>
+          <details class="panel increment-panel" id="incrementPanel" hidden>
+            <summary class="detail-head">
+              <h2>打新增量</h2>
               <span id="incrementHint" class="pill">—</span>
-            </div>
+            </summary>
             <div id="incrementBody" class="increment-body"></div>
-          </div>
+          </details>
           <div class="toolbar">
             <label class="search">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3-3"/></svg>
               <span class="sr-only">搜索资产</span>
-              <input id="q" type="search" placeholder="搜索 host / title / tech…" autocomplete="off" />
+              <input id="q" name="q" type="search" placeholder="搜索主机、标题或技术…" autocomplete="off" />
             </label>
             <div class="chips" id="bucketChips" role="group" aria-label="分桶筛选"></div>
           </div>
-          <div class="split">
+          <div class="split" id="assetSplit">
             <div class="panel table-panel">
-              <div class="panel-scroll">
+              <div class="panel-scroll" id="tableScroll">
                 <table class="data">
                   <thead>
                     <tr>
                       <th scope="col">资产</th>
-                      <th scope="col">HTTP</th>
-                      <th scope="col">分桶</th>
-                      <th scope="col">标题</th>
-                      <th scope="col">技术</th>
+                      <th scope="col">可达性</th>
+                      <th scope="col">价值</th>
+                      <th scope="col">标签</th>
+                      <th scope="col">标题 / 技术</th>
                     </tr>
                   </thead>
                   <tbody id="assetRows">
                     <tr><td colspan="5" class="empty">暂无数据。先「添加目标」做初步收集。</td></tr>
                   </tbody>
                 </table>
+              </div>
+              <div class="table-foot">
                 <p id="tableCount" class="table-count" hidden></p>
+                <button type="button" class="btn" id="btnMoreRows" hidden>再显示 80 行</button>
               </div>
             </div>
-            <aside class="panel detail" id="drawer" aria-label="资产详情">
+            <aside class="panel detail" id="drawer" aria-label="资产详情" hidden>
               <div class="detail-head">
                 <h2>详情</h2>
                 <button type="button" class="btn ghost" id="btnCloseDrawer">关闭</button>
@@ -136,12 +159,12 @@
 
               <label class="field">
                 <span>公司全称或根域</span>
-                <textarea id="query" rows="4" placeholder="深圳货拉拉科技有限公司&#10;huolala.cn" required></textarea>
+                <textarea id="query" name="query" rows="4" placeholder="深圳货拉拉科技有限公司&#10;huolala.cn" required></textarea>
               </label>
 
               <label class="field">
                 <span>档位</span>
-                <select id="profile">
+                <select id="profile" name="profile">
                   <option value="deep" selected>deep · 尽量全</option>
                   <option value="standard">standard · 日常</option>
                   <option value="quick">quick · 快探</option>
@@ -150,8 +173,8 @@
 
               <fieldset class="checks">
                 <legend class="sr-only">选项</legend>
-                <label class="check"><input type="checkbox" id="daily" checked /> 加入每日增量</label>
-                <label class="check"><input type="checkbox" id="force" /> 忽略缓存重跑</label>
+                <label class="check"><input type="checkbox" id="daily" name="daily" checked /> 加入每日增量</label>
+                <label class="check"><input type="checkbox" id="force" name="force" /> 忽略缓存重跑</label>
               </fieldset>
 
               <button type="submit" class="btn primary" id="btnStart">开始初步收集</button>
@@ -162,14 +185,14 @@
               <h2>每日增量任务</h2>
               <p class="lede">按配置时区的每天指定时刻，对已开启增量的目标重新收集并对比资产变化。</p>
               <form id="scheduleForm">
-                <label class="check"><input type="checkbox" id="schedEnabled" checked /> 启用每日任务</label>
+                <label class="check"><input type="checkbox" id="schedEnabled" name="schedEnabled" checked /> 启用每日任务</label>
                 <label class="field">
                   <span>执行时刻</span>
-                  <input id="schedTime" type="time" value="00:00" />
+                  <input id="schedTime" name="schedTime" type="time" value="00:00" />
                 </label>
                 <label class="field">
                   <span>时区</span>
-                  <input id="schedTz" type="text" value="Asia/Shanghai" />
+                  <input id="schedTz" name="schedTz" type="text" value="Asia/Shanghai" autocomplete="off" />
                 </label>
                 <div class="schedule-actions">
                   <button type="submit" class="btn primary" id="btnSaveSched">保存设置</button>
@@ -185,6 +208,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=14"></script>
+  <script src="/static/app.js?v=23"></script>
 </body>
 </html>

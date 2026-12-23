@@ -34,11 +34,12 @@ if str(WORKSPACE) not in sys.path:
 
 from pipeline import PROFILES, Pipeline, RunConfig  # noqa: E402
 from common.assets import normalize_host  # noqa: E402
-from common.layout import artifact  # noqa: E402
+from common.layout import artifact, canonical_stage  # noqa: E402
 from common.bins import which_tool  # noqa: E402
 from common.http_classify import apply_quality, is_display_eligible  # noqa: E402
 from common.pathsafety import is_within, safe_run_name  # noqa: E402
 from common.progress import build_progress  # noqa: E402
+from common.rank import HIGH_LABELS  # noqa: E402
 from common.runtime import (  # noqa: E402
     api_token,
     atomic_write_json,
@@ -53,6 +54,9 @@ from common.runtime import (  # noqa: E402
     runs_dir,
     tz_name,
 )
+from common import db  # noqa: E402
+from common.persist import ensure_run_imported, import_existing_runs, inventory_bundle  # noqa: E402
+from common.pg_local import ensure_local_postgres  # noqa: E402
 
 load_dotenv()
 from targets_store import (  # noqa: E402
@@ -281,6 +285,15 @@ def _run_one(run_id: str, cfg: RunConfig) -> None:
     _persist_queue()
 
 
+def _db_query() -> bool:
+    if not db.db_enabled():
+        return False
+    try:
+        return RUNS.resolve() == runs_dir().resolve()
+    except OSError:
+        return False
+
+
 def _queue_state_path() -> Path:
     return DATA / "queue_state.json"
 
@@ -389,6 +402,12 @@ def _persist_queue() -> None:
                 pending[-1]["profile"] = cfg.profile
         running = [rid for rid, r in _runs.items() if r.get("status") == "running"]
         blob = {"updated_at": utc_now(), "pending": pending, "running": running}
+    if _db_query():
+        try:
+            db.replace_queue(pending, running)
+            return
+        except Exception:  # noqa: BLE001
+            pass
     try:
         atomic_write_json(_queue_state_path(), blob)
     except Exception:  # noqa: BLE001
@@ -477,12 +496,18 @@ def _recover_queue() -> None:
     if not RUNS.exists():
         return
     saved = {}
-    qp = _queue_state_path()
-    if qp.exists():
+    if _db_query():
         try:
-            saved = read_json(qp)
+            saved = db.load_queue()
         except Exception:  # noqa: BLE001
             saved = {}
+    if not saved:
+        qp = _queue_state_path()
+        if qp.exists():
+            try:
+                saved = read_json(qp)
+            except Exception:  # noqa: BLE001
+                saved = {}
     wanted = []
     for item in saved.get("pending") or []:
         if isinstance(item, dict) and item.get("id"):
@@ -658,6 +683,13 @@ def _start_target_run(item: dict[str, Any], *, force: bool, scheduled: bool) -> 
 @app.on_event("startup")
 def _on_startup() -> None:
     require_safe_bind()
+    ensure_local_postgres()
+    db.require_db()
+    db.ensure_ready()
+    from targets_store import import_legacy_ledger
+
+    import_legacy_ledger()
+    import_existing_runs(RUNS)
     _recover_queue()
     _ensure_dispatcher()
     _ensure_scheduler()
@@ -676,6 +708,7 @@ def health() -> dict[str, Any]:
         "queue": q,
         "tools": _tool_health(),
         "schedule": load_schedule(),
+        "database": db.ping() if db.db_enabled() else {"ok": False},
     }
 
 
@@ -711,7 +744,31 @@ def list_runs() -> list[dict[str, Any]]:
                     "progress": _progress_for(Path(r.get("outdir") or ""), str(r.get("status") or "")),
                 }
             )
+    if _db_query():
+        counts = db.classified_counts()
+        for row in db.list_run_rows():
+            rid = str(row.get("run_id") or "")
+            if not rid or any(i["id"] == rid for i in items):
+                continue
+            classified = int(counts.get(rid) or 0)
+            items.append(
+                {
+                    "id": rid,
+                    "status": row.get("status") or "unknown",
+                    "profile": row.get("profile") or "",
+                    "started_at": row.get("started_at") or "",
+                    "finished_at": row.get("finished_at") or "",
+                    "outdir": row.get("outdir") or str(RUNS / rid),
+                    "classified": classified,
+                    "featured": classified > 0,
+                    "title": row.get("subject") or "",
+                    "target_id": row.get("target_id") or "",
+                    "progress": _progress_for(Path(row.get("outdir") or (RUNS / rid)), str(row.get("status") or "")),
+                }
+            )
     for p in sorted(RUNS.glob("*"), key=lambda x: x.stat().st_mtime, reverse=True):
+        if _db_query():
+            break
         if not p.is_dir():
             continue
         if any(i["id"] == p.name for i in items):
@@ -796,6 +853,212 @@ def list_runs() -> list[dict[str, Any]]:
     return (live_items + rest_main + rest_old)[:50]
 
 
+def _active_run(run_id: str, outdir: Path) -> bool:
+    with _lock:
+        rec = _runs.get(run_id)
+        if rec and rec.get("status") in {"queued", "running"}:
+            return True
+        if run_id in _queue_order:
+            return True
+    st = outdir / "pipeline_state.json"
+    if not outdir.exists() or not st.exists():
+        return False
+    try:
+        status = str((read_json(st) or {}).get("status") or "")
+    except Exception:  # noqa: BLE001
+        return False
+    return status in {"queued", "running"}
+
+
+def _run_subject(outdir: Path, run_id: str) -> str:
+    meta = read_json(outdir / "target.json") if (outdir / "target.json").exists() else {}
+    if isinstance(meta, dict):
+        entities = [str(x).strip() for x in (meta.get("entities") or []) if str(x).strip()]
+        if entities:
+            return entities[0]
+        if str(meta.get("name") or "").strip():
+            return str(meta["name"]).strip()
+    for name in ("entities.txt", "roots_input.txt", "roots.txt"):
+        lines = _read_lines(outdir / name)
+        if lines:
+            return lines[0]
+    return run_id
+
+
+def _run_key(outdir: Path) -> str:
+    meta = read_json(outdir / "target.json") if (outdir / "target.json").exists() else {}
+    if isinstance(meta, dict) and meta.get("key"):
+        return str(meta.get("key"))
+    entities = [str(x).strip() for x in ((meta or {}).get("entities") or []) if str(x).strip()] if isinstance(meta, dict) else []
+    roots = [str(x).strip() for x in ((meta or {}).get("roots") or []) if str(x).strip()] if isinstance(meta, dict) else []
+    if not entities:
+        entities = _read_lines(outdir / "entities.txt")
+    if not roots:
+        roots = _read_lines(outdir / "roots_input.txt") or _read_lines(outdir / "roots.txt")
+    return target_key(entities, roots)
+
+
+def _baseline_item(outdir: Path, *, baseline_ready: bool) -> dict[str, Any]:
+    snap = {}
+    if (outdir / "snapshot.json").exists():
+        try:
+            snap = read_json(outdir / "snapshot.json") or {}
+        except Exception:  # noqa: BLE001
+            snap = {}
+    state = {}
+    try:
+        state = read_json(outdir / "pipeline_state.json") or {}
+    except Exception:  # noqa: BLE001
+        state = {}
+    captured = str(
+        snap.get("captured_at")
+        or state.get("finished_at")
+        or state.get("started_at")
+        or ""
+    )
+    return {
+        "subject": _run_subject(outdir, outdir.name),
+        "run_id": outdir.name,
+        "profile": str(snap.get("profile") or state.get("profile") or ""),
+        "status": str(state.get("status") or snap.get("pipeline_status") or ""),
+        "captured_at": captured,
+        "baseline_ready": baseline_ready,
+        "target_key": _run_key(outdir),
+    }
+
+
+def _latest_run_for_target(item: dict[str, Any]) -> Path | None:
+    last_id = str(item.get("last_run_id") or "").strip()
+    if last_id:
+        cand = RUNS / last_id
+        if cand.is_dir():
+            return cand
+    want = str(item.get("key") or "")
+    latest: tuple[str, str, Path] | None = None
+    if not RUNS.exists():
+        return None
+    for p in RUNS.iterdir():
+        if not p.is_dir() or p.name.startswith("_"):
+            continue
+        if want and _run_key(p) != want:
+            continue
+        if not want and _run_subject(p, p.name) != str(item.get("name") or ""):
+            continue
+        state = {}
+        try:
+            state = read_json(p / "pipeline_state.json") or {}
+        except Exception:  # noqa: BLE001
+            state = {}
+        stamp = str(state.get("finished_at") or state.get("started_at") or p.name)
+        row = (stamp, p.name, p)
+        if latest is None or row[:2] > latest[:2]:
+            latest = row
+    return latest[2] if latest else None
+
+
+@app.get("/api/baselines")
+def list_baselines() -> dict[str, Any]:
+    groups: dict[str, dict[str, Any]] = {}
+    if _db_query():
+        for row in db.list_complete_snapshots():
+            run_id = str(row.get("run_id") or "")
+            outdir = RUNS / run_id
+            item = {
+                "subject": str(row.get("subject") or run_id),
+                "run_id": run_id,
+                "profile": str(row.get("profile") or ""),
+                "status": str(row.get("status") or row.get("pipeline_status") or ""),
+                "captured_at": str(row.get("captured_at") or ""),
+                "baseline_ready": True,
+                "target_key": str(row.get("target_key") or ""),
+            }
+            if outdir.exists():
+                file_item = _baseline_item(outdir, baseline_ready=True)
+                item["subject"] = str(file_item.get("subject") or item["subject"])
+            subject = str(item.get("subject") or run_id)
+            old = groups.get(subject)
+            captured = str(item.get("captured_at") or "")
+            if old is None or (captured, run_id) > (str(old.get("captured_at") or ""), str(old.get("run_id") or "")):
+                groups[subject] = item
+        seen_keys = {str(v.get("target_key") or "") for v in groups.values() if v.get("target_key")}
+        seen_subjects = set(groups)
+        for target in load_targets():
+            name = str(target.get("name") or "").strip()
+            key = str(target.get("key") or "")
+            if not name:
+                continue
+            if name in seen_subjects or (key and key in seen_keys):
+                continue
+            latest = db.latest_run_for_key(key, str(target.get("id") or ""))
+            if latest is None:
+                groups[name] = {
+                    "subject": name,
+                    "run_id": "",
+                    "profile": str(target.get("profile") or ""),
+                    "status": "",
+                    "captured_at": str(target.get("created_at") or ""),
+                    "baseline_ready": False,
+                    "target_key": key,
+                }
+                continue
+            run_id = str(latest.get("run_id") or "")
+            outdir = Path(str(latest.get("outdir") or (RUNS / run_id)))
+            if outdir.exists():
+                item = _baseline_item(outdir, baseline_ready=False)
+            else:
+                item = {
+                    "subject": name,
+                    "run_id": run_id,
+                    "profile": str(latest.get("profile") or ""),
+                    "status": str(latest.get("status") or ""),
+                    "captured_at": str(latest.get("finished_at") or latest.get("started_at") or ""),
+                    "baseline_ready": False,
+                    "target_key": key,
+                }
+            item["subject"] = name
+            groups[name] = item
+        subjects = sorted(groups.values(), key=lambda x: (str(x.get("captured_at") or ""), str(x.get("run_id") or "")), reverse=True)
+        return {"subjects": subjects}
+    if RUNS.exists():
+        for p in RUNS.iterdir():
+            if not p.is_dir() or p.name.startswith("_"):
+                continue
+            if not (p / "snapshot.json").is_file():
+                continue
+            item = _baseline_item(p, baseline_ready=True)
+            subject = str(item.get("subject") or p.name)
+            old = groups.get(subject)
+            captured = str(item.get("captured_at") or "")
+            if old is None or (captured, p.name) > (str(old.get("captured_at") or ""), str(old.get("run_id") or "")):
+                groups[subject] = item
+    seen_keys = {str(v.get("target_key") or "") for v in groups.values() if v.get("target_key")}
+    seen_subjects = set(groups)
+    for target in load_targets():
+        name = str(target.get("name") or "").strip()
+        key = str(target.get("key") or "")
+        if not name:
+            continue
+        if name in seen_subjects or (key and key in seen_keys):
+            continue
+        latest = _latest_run_for_target(target)
+        if latest is None:
+            groups[name] = {
+                "subject": name,
+                "run_id": "",
+                "profile": str(target.get("profile") or ""),
+                "status": "",
+                "captured_at": str(target.get("created_at") or ""),
+                "baseline_ready": False,
+                "target_key": key,
+            }
+            continue
+        item = _baseline_item(latest, baseline_ready=False)
+        item["subject"] = name
+        groups[name] = item
+    subjects = sorted(groups.values(), key=lambda x: (str(x.get("captured_at") or ""), str(x.get("run_id") or "")), reverse=True)
+    return {"subjects": subjects}
+
+
 @app.post("/api/runs")
 def start_run(body: StartRequest) -> dict[str, Any]:
     """创建任务：立刻入队。deep 可连建多条；后台串行执行。"""
@@ -812,73 +1075,76 @@ def start_run(body: StartRequest) -> dict[str, Any]:
     if not ents and not roots:
         raise HTTPException(400, "请填写公司全称或根域名")
 
-    raw_name = body.run_name.strip()
-    if raw_name:
-        checked = safe_run_name(raw_name)
-        if not checked:
-            raise HTTPException(400, "run_name 只允许字母数字、下划线、连字符")
-        run_id = checked
-    else:
-        run_id = time.strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:6]
-    outdir = _run_dir(run_id)
-    if outdir.exists() and not body.force:
-        run_id = run_id + "_" + uuid.uuid4().hex[:4]
+    with _lock:
+        raw_name = body.run_name.strip()
+        if raw_name:
+            checked = safe_run_name(raw_name)
+            if not checked:
+                raise HTTPException(400, "run_name 只允许字母数字、下划线、连字符")
+            run_id = checked
+        else:
+            run_id = time.strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:6]
         outdir = _run_dir(run_id)
-    outdir.mkdir(parents=True, exist_ok=True)
+        if body.force and _active_run(run_id, outdir):
+            raise HTTPException(409, "该任务正在排队或执行，不能复用 run_id")
+        if outdir.exists() and not body.force:
+            run_id = run_id + "_" + uuid.uuid4().hex[:4]
+            outdir = _run_dir(run_id)
+        outdir.mkdir(parents=True, exist_ok=True)
 
-    entities_path = None
-    roots_path = None
-    targets_path = None
-    if ents:
-        entities_path = outdir / "entities.txt"
-        entities_path.write_text(ents + "\n", encoding="utf-8")
-    if roots:
-        roots_path = outdir / "roots_input.txt"
-        roots_path.write_text(roots + "\n", encoding="utf-8")
-    if body.targets_text.strip():
-        targets_path = outdir / "targets_input.txt"
-        targets_path.write_text(body.targets_text.strip() + "\n", encoding="utf-8")
-    ent_list = [x.strip() for x in ents.splitlines() if x.strip()]
-    root_list = [x.strip() for x in roots.splitlines() if x.strip()]
-    atomic_write_json(
-        outdir / "target.json",
-        {
-            "id": body.target_id,
-            "name": (ent_list[0] if ent_list else (root_list[0] if root_list else run_id)),
-            "key": target_key(ent_list, root_list),
-            "entities": ent_list,
-            "roots": root_list,
-            "profile": body.profile,
-            "scheduled": body.scheduled,
-        },
-    )
+        entities_path = None
+        roots_path = None
+        targets_path = None
+        if ents:
+            entities_path = outdir / "entities.txt"
+            entities_path.write_text(ents + "\n", encoding="utf-8")
+        if roots:
+            roots_path = outdir / "roots_input.txt"
+            roots_path.write_text(roots + "\n", encoding="utf-8")
+        if body.targets_text.strip():
+            targets_path = outdir / "targets_input.txt"
+            targets_path.write_text(body.targets_text.strip() + "\n", encoding="utf-8")
+        ent_list = [x.strip() for x in ents.splitlines() if x.strip()]
+        root_list = [x.strip() for x in roots.splitlines() if x.strip()]
+        atomic_write_json(
+            outdir / "target.json",
+            {
+                "id": body.target_id,
+                "name": (ent_list[0] if ent_list else (root_list[0] if root_list else run_id)),
+                "key": target_key(ent_list, root_list),
+                "entities": ent_list,
+                "roots": root_list,
+                "profile": body.profile,
+                "scheduled": body.scheduled,
+            },
+        )
 
-    only = {x.strip() for x in body.only.split(",") if x.strip()}
-    skip = {x.strip() for x in body.skip.split(",") if x.strip()}
-    cfg = RunConfig(
-        outdir=outdir,
-        profile=body.profile,
-        entities=entities_path,
-        roots=roots_path,
-        force=body.force,
-        keep_going=body.keep_going,
-        only=only,
-        skip=skip,
-        from_step=body.from_step,
-        dry_run=body.dry_run,
-        max_hosts=body.max_hosts,
-        max_urls=body.max_urls,
-        targets=targets_path,
-    )
+        only = {canonical_stage(x.strip()) for x in body.only.split(",") if x.strip()}
+        skip = {canonical_stage(x.strip()) for x in body.skip.split(",") if x.strip()}
+        cfg = RunConfig(
+            outdir=outdir,
+            profile=body.profile,
+            entities=entities_path,
+            roots=roots_path,
+            force=body.force,
+            keep_going=body.keep_going,
+            only=only,
+            skip=skip,
+            from_step=canonical_stage(body.from_step) if body.from_step else None,
+            dry_run=body.dry_run,
+            max_hosts=body.max_hosts,
+            max_urls=body.max_urls,
+            targets=targets_path,
+        )
 
-    title = ent_list[0] if ent_list else (root_list[0] if root_list else run_id)
-    return _enqueue_prepared(
-        run_id,
-        cfg,
-        target_id=body.target_id,
-        scheduled=body.scheduled,
-        title=title,
-    )
+        title = ent_list[0] if ent_list else (root_list[0] if root_list else run_id)
+        return _enqueue_prepared(
+            run_id,
+            cfg,
+            target_id=body.target_id,
+            scheduled=body.scheduled,
+            title=title,
+        )
 
 
 @app.post("/api/runs/{run_id}/cancel")
@@ -941,6 +1207,23 @@ def get_run(run_id: str) -> dict[str, Any]:
                 "title": r.get("title") or "",
                 "progress": _progress_for(Path(r.get("outdir") or ""), str(r.get("status") or "")),
             }
+    if _db_query():
+        row = db.get_run(run_id)
+        if row:
+            outdir = Path(str(row.get("outdir") or _run_dir(run_id)))
+            state = row.get("pipeline_state") if isinstance(row.get("pipeline_state"), dict) else {}
+            return {
+                "id": run_id,
+                "status": row.get("status") or state.get("status") or "unknown",
+                "profile": row.get("profile") or state.get("profile"),
+                "outdir": str(outdir),
+                "started_at": row.get("started_at"),
+                "finished_at": row.get("finished_at"),
+                "error": row.get("error"),
+                "state": state,
+                "log_lines": 0,
+                "progress": _progress_for(outdir, str(row.get("status") or "")),
+            }
     # disk
     outdir = _run_dir(run_id)
     if not outdir.exists():
@@ -977,6 +1260,12 @@ def get_logs(run_id: str, offset: int = 0) -> dict[str, Any]:
 
 @app.get("/api/runs/{run_id}/summary")
 def get_summary(run_id: str) -> dict[str, Any]:
+    if _db_query():
+        row = db.get_run(run_id)
+        if row and isinstance(row.get("summary"), dict) and row.get("summary"):
+            return row["summary"]
+        if row and isinstance(row.get("pipeline_state"), dict) and row.get("pipeline_state"):
+            return row["pipeline_state"]
     p = _run_dir(run_id) / "summary.json"
     if not p.exists():
         st = _run_dir(run_id) / "pipeline_state.json"
@@ -1004,6 +1293,52 @@ def _cert_hosts_of(outdir: Path) -> list[str]:
 
 def _host_ports_of(outdir: Path) -> list[str]:
     return _read_lines(artifact(outdir, "6", "host_ports.txt")) or _read_lines(artifact(outdir, "45", "host_ports.txt"))
+
+
+PLAT_SOURCES = {"github", "gitee", "postman", "swaggerhub", "apifox", "plat"}
+
+
+def _plat_index(outdir: Path) -> tuple[dict[str, list[str]], dict[str, str]]:
+    sources: dict[str, list[str]] = {}
+    evidence: dict[str, str] = {}
+    by_source_path = artifact(outdir, "plat", "by_source.json")
+    if by_source_path.exists():
+        try:
+            blob = json.loads(by_source_path.read_text(encoding="utf-8"))
+            if isinstance(blob, dict):
+                for src, items in blob.items():
+                    if not isinstance(items, list):
+                        continue
+                    for item in items:
+                        key = normalize_host(str(item)) or str(item).strip().lower()
+                        if not key:
+                            continue
+                        bucket = sources.setdefault(key, [])
+                        if src not in bucket:
+                            bucket.append(str(src))
+        except (OSError, json.JSONDecodeError):
+            pass
+    evidence_path = artifact(outdir, "plat", "evidence.jsonl")
+    if evidence_path.exists():
+        try:
+            for line in evidence_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    rec = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if str(rec.get("kind") or "") not in {"", "host"}:
+                    value = str(rec.get("value") or "")
+                    host = normalize_host(value)
+                else:
+                    host = normalize_host(str(rec.get("value") or ""))
+                url = str(rec.get("evidence_url") or "").strip()
+                if host and url and host not in evidence:
+                    evidence[host] = url
+        except OSError:
+            pass
+    return sources, evidence
 
 
 def _backfill_cert_increment(outdir: Path, increment: dict[str, Any]) -> dict[str, Any]:
@@ -1049,11 +1384,84 @@ def _read_lines(path: Path) -> list[str]:
     return out
 
 
+PRIORITY_BUCKETS = {"admin", "admin_candidate", "login", "login_candidate", "api", "auth_wall"}
+
+
+def _is_priority_asset(asset: dict[str, Any]) -> bool:
+    if asset.get("kind") == "web" and str(asset.get("bucket") or "") in PRIORITY_BUCKETS:
+        return True
+    host = str(asset.get("host") or "").lower().strip(".")
+    return host.split(".", 1)[0] in HIGH_LABELS
+
+
+REACH_LABELS = {"reachable": "可达", "unreachable": "不可达", "unprobed": "未探测"}
+VALUE_LABELS = {"high": "高价值", "medium": "中价值", "low": "普通"}
+
+
+def _asset_reach(asset: dict[str, Any]) -> str:
+    status = asset.get("status")
+    if status not in (None, ""):
+        return "reachable"
+    return "unreachable" if asset.get("probed") else "unprobed"
+
+
+def _asset_value_score(asset: dict[str, Any], reach: str, priority: bool) -> int:
+    score = 25 if reach == "reachable" else 0
+    bucket = str(asset.get("bucket") or "")
+    score += {
+        "admin": 30,
+        "api": 28,
+        "login": 24,
+        "auth_wall": 20,
+        "admin_candidate": 18,
+        "login_candidate": 16,
+        "cms": 12,
+        "other": 6,
+        "unknown_tech": 4,
+        "catchall": -10,
+        "waf": -10,
+    }.get(bucket, 0)
+    host = str(asset.get("host") or "").lower().strip(".")
+    if host.split(".", 1)[0] in HIGH_LABELS:
+        score += 20
+    if priority:
+        score += 10
+    try:
+        status = int(asset.get("status"))
+    except (TypeError, ValueError):
+        status = None
+    if status is not None:
+        if 200 <= status < 300:
+            score += 10
+        elif 300 <= status < 400:
+            score += 5
+        elif status in (401, 403):
+            score += 12
+        elif status >= 500:
+            score -= 5
+    if str(asset.get("quality_state") or "") in {"waf", "catchall", "soft_404", "placeholder", "protocol_error", "evidence_only"}:
+        score -= 15
+    return max(0, min(100, score))
+
+
+def _asset_value_level(score: int) -> str:
+    if score >= 60:
+        return "high"
+    if score >= 30:
+        return "medium"
+    return "low"
+
+
 @app.get("/api/runs/{run_id}/inventory")
 def get_inventory(run_id: str) -> dict[str, Any]:
     """给人看的资产清单：计数 + 分桶表 + 主机抽样，而不是文件路径堆。"""
     outdir = _run_dir(run_id)
-    if not outdir.exists():
+    bundle = None
+    if _db_query():
+        ensure_run_imported(run_id, outdir)
+        if db.get_run(run_id):
+            bundle = inventory_bundle(run_id)
+    if not outdir.exists() and not bundle:
         raise HTTPException(404, "run not found")
 
     host_pool = _read_lines(outdir / "merged" / "host_pool.txt")
@@ -1069,6 +1477,9 @@ def get_inventory(run_id: str) -> dict[str, Any]:
     js_hosts = list(dict.fromkeys(js_hosts + js45_hosts + daxin_hosts))
     js_api = list(dict.fromkeys(js_api + js45_api + daxin_api))
     hosts_45 = _read_lines(artifact(outdir, "45", "hosts.txt"))
+    hosts_plat = _read_lines(artifact(outdir, "plat", "hosts.txt"))
+    urls_plat = _read_lines(artifact(outdir, "plat", "urls.txt"))
+    plat_sources, plat_evidence = _plat_index(outdir)
     cert_hosts = _cert_hosts_of(outdir)
     host_ports = _host_ports_of(outdir)
     live_path = artifact(outdir, "7", "live_urls.txt")
@@ -1082,9 +1493,32 @@ def get_inventory(run_id: str) -> dict[str, Any]:
     if not roots:
         roots = roots_input
 
+    if bundle:
+        host_pool = list(bundle.get("host_pool") or [])
+        url_pool = list(bundle.get("url_pool") or [])
+        subs = list(bundle.get("subs") or [])
+        hosts_3b = list(bundle.get("hosts_3b") or [])
+        js_hosts = list(bundle.get("js_hosts") or [])
+        js_api = list(bundle.get("js_api") or [])
+        hosts_45 = list(bundle.get("hosts_45") or [])
+        hosts_plat = list(bundle.get("hosts_plat") or [])
+        urls_plat = list(bundle.get("urls_plat") or [])
+        plat_sources = dict(bundle.get("plat_sources") or {})
+        plat_evidence = dict(bundle.get("plat_evidence") or {})
+        cert_hosts = list(bundle.get("cert_hosts") or [])
+        host_ports = list(bundle.get("host_ports") or [])
+        live = list(bundle.get("live") or [])
+        roots = list(bundle.get("roots") or [])
+        roots_input = list((bundle.get("target_meta") or {}).get("roots") or [])
+        entities_input = list(bundle.get("entities") or [])
+        if not roots:
+            roots = roots_input
+
     classify: list[dict[str, Any]] = []
+    if bundle:
+        classify = list(bundle.get("classify") or [])
     classify_path = artifact(outdir, "7", "classify.json")
-    if classify_path.exists():
+    if classify_path.exists() and not classify:
         try:
             raw = json.loads(classify_path.read_text(encoding="utf-8"))
             if isinstance(raw, list):
@@ -1103,9 +1537,9 @@ def get_inventory(run_id: str) -> dict[str, Any]:
         for p in bdir.glob("*.txt"):
             buckets[p.stem] = len(_read_lines(p))
 
-    step7_summary = {}
+    step7_summary = dict((bundle or {}).get("step7_summary") or {})
     s7 = artifact(outdir, "7", "summary.json")
-    if s7.exists():
+    if s7.exists() and not step7_summary:
         try:
             step7_summary = json.loads(s7.read_text(encoding="utf-8"))
             if not buckets:
@@ -1141,6 +1575,8 @@ def get_inventory(run_id: str) -> dict[str, Any]:
                 "quality_label": row.get("quality_label") or qs,
                 "quality_reason": row.get("quality_reason") or "",
                 "display_eligible": bool(is_display_eligible(row)),
+                "platform_sources": plat_sources.get(h) or [],
+                "evidence_url": plat_evidence.get(h) or "",
             }
         )
 
@@ -1161,6 +1597,7 @@ def get_inventory(run_id: str) -> dict[str, Any]:
         ("subdomain", subs),
         ("urljs", hosts_3b),
         ("js", js_hosts),
+        ("plat", hosts_plat),
         ("step45", hosts_45),
         ("host_pool", host_pool),
     ):
@@ -1193,8 +1630,28 @@ def get_inventory(run_id: str) -> dict[str, Any]:
                 "quality_label": "未探测" if not probed else "无响应",
                 "quality_reason": "",
                 "display_eligible": True,
+                "platform_sources": plat_sources.get(host) or ([src] if src in PLAT_SOURCES or src == "plat" else []),
+                "evidence_url": plat_evidence.get(host) or "",
             }
         )
+
+    for a in assets:
+        a["priority"] = _is_priority_asset(a)
+        reach = _asset_reach(a)
+        score = _asset_value_score(a, reach, bool(a["priority"]))
+        level = _asset_value_level(score)
+        a["reach"] = reach
+        a["reach_label"] = REACH_LABELS[reach]
+        a["value_score"] = score
+        a["value_level"] = level
+        a["value_label"] = VALUE_LABELS[level]
+    assets.sort(
+        key=lambda a: (
+            -int(a.get("value_score") or 0),
+            0 if a.get("priority") else 1,
+            0 if a.get("kind") == "web" else 1,
+        )
+    )
 
     buckets = {}
     for a in assets:
@@ -1202,6 +1659,15 @@ def get_inventory(run_id: str) -> dict[str, Any]:
         buckets[b] = buckets.get(b, 0) + 1
 
     ip_summary: dict[str, Any] = {}
+    if bundle and isinstance(bundle.get("ip_summary"), dict) and bundle.get("ip_summary"):
+        s6data = bundle.get("ip_summary") or {}
+        ip_summary = {
+            "hosts_in": s6data.get("hosts_in"),
+            "ips_total": s6data.get("ips_total"),
+            "confidence_counts": s6data.get("confidence_counts"),
+            "ports_open": s6data.get("ports_open") or s6data.get("ports_passive"),
+            "profile": s6data.get("profile"),
+        }
     s6 = artifact(outdir, "6", "summary_step6.json")
     if not s6.exists():
         s6 = artifact(outdir, "6", "summary.json")
@@ -1218,16 +1684,16 @@ def get_inventory(run_id: str) -> dict[str, Any]:
         except Exception:  # noqa: BLE001
             pass
 
-    target_meta = {}
+    target_meta = dict((bundle or {}).get("target_meta") or {})
     tj = outdir / "target.json"
-    if tj.exists():
+    if tj.exists() and not target_meta:
         try:
             target_meta = read_json(tj) or {}
         except Exception:  # noqa: BLE001
             target_meta = {}
-    increment = None
+    increment = (bundle or {}).get("diff") if bundle else None
     diff_path = outdir / "diff.json"
-    if diff_path.exists():
+    if diff_path.exists() and not increment:
         try:
             increment = json.loads(diff_path.read_text(encoding="utf-8"))
         except Exception:  # noqa: BLE001
@@ -1246,9 +1712,9 @@ def get_inventory(run_id: str) -> dict[str, Any]:
         increment["display_added"] = display_added
         increment["display_added_count"] = len(display_added)
         increment = _backfill_cert_increment(outdir, increment)
-    daxin = None
+    daxin = (bundle or {}).get("daxin") if bundle else None
     daxin_path = artifact(outdir, "daxin", "summary.json")
-    if daxin_path.exists():
+    if daxin_path.exists() and not daxin:
         try:
             daxin = json.loads(daxin_path.read_text(encoding="utf-8"))
         except Exception:  # noqa: BLE001
@@ -1263,10 +1729,51 @@ def get_inventory(run_id: str) -> dict[str, Any]:
             "status_counts": daxin.get("status_counts") or {},
             "js_api_urls": daxin.get("js_api_urls") or [],
             "js_hosts": daxin.get("js_hosts") or [],
+            "new_hosts_capped": daxin.get("new_hosts_capped") or [],
+            "new_hosts_truncated": daxin.get("new_hosts_truncated") or [],
+            "change_queue": daxin.get("change_queue") or {},
             "maps_parsed": daxin.get("maps_parsed") or 0,
             "reachable": daxin.get("reachable"),
             "note": daxin.get("note"),
         }
+    new_hosts: set[str] = set()
+    new_certs: set[str] = set()
+    new_urls: set[str] = set()
+    new_ports: set[str] = set()
+    has_prev = bool(isinstance(increment, dict) and increment.get("prev_run"))
+    if has_prev:
+        inc = increment or {}
+        new_hosts.update(str(x) for x in ((inc.get("hosts") or {}).get("added") or []))
+        new_hosts.update(str(x) for x in ((daxin or {}).get("new_hosts") or []))
+        new_certs.update(str(x) for x in ((inc.get("cert_hosts") or {}).get("added") or []))
+        for key in ("urls", "live_urls", "display_urls", "classified_urls"):
+            new_urls.update(str(x) for x in ((inc.get(key) or {}).get("added") or []))
+        for raw in (inc.get("host_ports") or {}).get("added") or []:
+            port_host = str(raw).rsplit(":", 1)[0] if ":" in str(raw) else str(raw)
+            if port_host:
+                new_ports.add(port_host)
+    for a in assets:
+        types: list[str] = []
+        host = str(a.get("host") or "")
+        url = str(a.get("url") or "")
+        if host in new_hosts:
+            types.append("主机")
+        if host in new_certs:
+            types.append("证书")
+        if url and url in new_urls:
+            types.append("URL")
+        if host in new_ports:
+            types.append("端口")
+        a["is_new"] = bool(types)
+        a["new_types"] = types
+
+    reach_counts: dict[str, int] = {}
+    value_counts: dict[str, int] = {}
+    for a in assets:
+        reach_counts[str(a.get("reach") or "unprobed")] = reach_counts.get(str(a.get("reach") or "unprobed"), 0) + 1
+        value_counts[str(a.get("value_level") or "low")] = value_counts.get(str(a.get("value_level") or "low"), 0) + 1
+    new_assets = [a for a in assets if a.get("is_new")]
+
     title = str(target_meta.get("name") or "") or (
         "货拉拉已收集资产" if run_id.lower() == "huolala" else run_id
     )
@@ -1286,6 +1793,8 @@ def get_inventory(run_id: str) -> dict[str, Any]:
             "roots": len(roots),
             "subdomains": len(subs),
             "hosts_3b": len(hosts_3b),
+            "hosts_plat": len(hosts_plat),
+            "urls_plat": len(urls_plat),
             "js_hosts": len(js_hosts),
             "js_api_urls": len(js_api),
             "daxin_new_hosts": len((daxin or {}).get("new_hosts") or []) if isinstance(daxin, dict) else 0,
@@ -1306,6 +1815,21 @@ def get_inventory(run_id: str) -> dict[str, Any]:
             "candidates": step7_summary.get("candidates"),
             "hosts_inventory": len(assets),
             "probed": sum(1 for a in assets if a.get("probed")),
+            "priority": sum(1 for a in assets if a.get("priority")),
+            "reachable": reach_counts.get("reachable", 0),
+            "unreachable": reach_counts.get("unreachable", 0),
+            "unprobed": reach_counts.get("unprobed", 0),
+            "high_value": value_counts.get("high", 0),
+            "medium_value": value_counts.get("medium", 0),
+            "low_value": value_counts.get("low", 0),
+            "new_assets": len(new_assets),
+            "new_priority": sum(1 for a in new_assets if a.get("priority")),
+            "new_reachable": sum(1 for a in new_assets if a.get("reach") == "reachable"),
+            "new_high_value": sum(1 for a in new_assets if a.get("value_level") == "high"),
+            "new_hosts": len(new_hosts),
+            "new_urls": len(new_urls),
+            "new_certs": len(new_certs),
+            "new_ports": len(new_ports),
         },
         "quality_counts": quality_counts,
         "buckets": buckets,
@@ -1315,6 +1839,7 @@ def get_inventory(run_id: str) -> dict[str, Any]:
         "assets": assets[:3000],
         "sources": {
             "host_pool": "merged/host_pool.txt",
+            "platforms": "platforms/hosts.txt",
             "classify": _rel_source(outdir, classify_path) if classify else None,
             "live_urls": _rel_source(outdir, live_path) if live else None,
             "landing": _rel_source(outdir, s6) if ip_summary else None,
@@ -1335,6 +1860,11 @@ def get_progress(run_id: str) -> dict[str, Any]:
 @app.get("/api/runs/{run_id}/diff")
 def get_diff(run_id: str) -> dict[str, Any]:
     outdir = _run_dir(run_id)
+    if _db_query():
+        ensure_run_imported(run_id, outdir)
+        data = db.load_diff(run_id)
+        if isinstance(data, dict):
+            return _backfill_cert_increment(outdir, data) if outdir.exists() else data
     p = outdir / "diff.json"
     if not p.exists():
         raise HTTPException(404, "diff not ready")
@@ -1355,11 +1885,16 @@ def api_list_targets() -> dict[str, Any]:
             outdir = _run_dir(rid)
         except HTTPException:
             continue
+        diff = db.load_diff(rid) if _db_query() else None
         diff_path = outdir / "diff.json"
-        if diff_path.exists():
+        if diff is None and diff_path.exists():
             try:
                 diff = json.loads(diff_path.read_text(encoding="utf-8"))
-                if isinstance(diff, dict):
+            except Exception:  # noqa: BLE001
+                diff = None
+        if isinstance(diff, dict):
+            try:
+                if outdir.exists():
                     diff = _backfill_cert_increment(outdir, diff)
                 item["last_increment"] = {
                     "hosts_added": (diff.get("hosts") or {}).get("added_count"),

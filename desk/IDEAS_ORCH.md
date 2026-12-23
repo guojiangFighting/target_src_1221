@@ -8,7 +8,7 @@
 |------|------|------|
 | 先窄后宽、合并再扫 | reconftw / BBOT | 子域∪URL主机∪测绘主机 → 一次 host_pool 再进 step6 |
 | 同质步骤不并行叠打 | 本仓库冗余页 | step3 只跑被动主干；不叠 amass |
-| 正交步骤可并行 | BBOT / rengine engines | **step3 ∥ step3b**（都吃 roots） |
+| 正交步骤可并行 | BBOT / rengine engines | **step3 ∥ step3b ∥ plat**（都吃 roots） |
 | 贵步骤可跳过 | reconftw resume | `input_hash` 未变且 `status=ok` → skip |
 | 反馈环有界 | 文章「JS 回灌」 | 3b 主机并入 pool；**默认不二次全量 3b** |
 | 限速留给单步 | step6/7 设计 | 编排层不放大 rate；只传 profile |
@@ -19,7 +19,8 @@
 ```
 entities ──► [12 ICP] ──► roots
                               ├─► [3 子域] ────────┐
-                              └─► [3b URL/JS] ─────┤
+                              ├─► [3b URL/JS] ─────┤
+                              └─► [plat 代码/文档] ┤
                                                    ▼
                               roots + hosts3 ─► [45 证/测绘]
                                                    │
@@ -38,11 +39,11 @@ entities ──► [12 ICP] ──► roots
 
 ## 三档 profile
 
-| profile | 12 | 3 | 3b | 45 | 6 | 7 |
-|---------|----|---|----|----|---|---|
-| quick | web | 被动 | 关 | 关 | classify | 无截图 |
-| standard | web+app+mapp | 被动+resolve | 浅爬 | tlsx/crt（无 uncover） | gentle | ehole-gap |
-| deep | 全类型 | +active | 深爬+jc | +uncover | standard | shot+favicon+ehole |
+| profile | 12 | 3 | 3b | plat | 45 | 6 | 7 |
+|---------|----|---|----|------|----|---|---|
+| quick | web | 被动 | 关 | 关 | 关 | classify | 无截图 |
+| standard | web+app+mapp | 被动+resolve | 浅爬 | GitHub+Gitee+Postman | tlsx/crt（无 uncover） | gentle | ehole-gap |
+| deep | 全类型 | +active | 深爬+jc | +SwaggerHub+Apifox | +uncover | standard | shot+favicon+ehole |
 
 ## 去重规则
 
